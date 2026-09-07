@@ -1,15 +1,20 @@
-<img src="static/divebell-logo.png" alt="Divebell" width="140" align="right">
+<p align="center">
+  <img src="static/divebell-banner.png"
+       alt="Divebell — MCP proxy, enumerate, exploit. Inspect. Intercept. Explore."
+       width="100%">
+</p>
 
-# Divebell
+<p align="center">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2bf5d8?style=flat-square"></a>
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-22d3ee?style=flat-square">
+  <img alt="MCP 2024-11-05 to 2026-07-28" src="https://img.shields.io/badge/MCP-2024--11--05%20%E2%86%92%202026--07--28-4c9dff?style=flat-square">
+  <img alt="Docker" src="https://img.shields.io/badge/run-docker%20compose-0c3a55?style=flat-square">
+</p>
 
 **An interception console for JSON-RPC and Model Context Protocol servers.**
 Point it at an endpoint, hit **Descend**, and read what surfaces — then take any
 exchange apart, replay it, fuzz it, watch it live, or scan the server for the
 things the specification says it must get right.
-
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Python 3.12](https://img.shields.io/badge/python-3.12-informational)
-![MCP 2024--11--05 → 2026--07--28](https://img.shields.io/badge/MCP-2024--11--05%20%E2%86%92%202026--07--28-2ea44f)
 
 ---
 
@@ -338,7 +343,8 @@ static/divebell.css        styles
 static/divebell.js         probe, builder, history, repeater, intruder,
                              stream, auth, scan
 static/divebell-icon.png   square mark — favicon, touch icon, header
-static/divebell-logo.png   full logo — this README
+static/divebell-logo.png   logo with wordmark
+static/divebell-banner.png banner — this README, and the repo social preview
 ```
 
 Three layers, each with one job:
