@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.git
+.gitignore
+.venv
+.DS_Store
+README.md
+LICENSE

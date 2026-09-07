@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Divebell — JSON-RPC / MCP console</title>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='divebell-icon.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='divebell-icon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='divebell.css') }}">
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1><img class="mark" src="{{ url_for('static', filename='divebell-icon.png') }}"
+             alt="" onerror="this.hidden=true;this.nextElementSibling.hidden=false"
+        ><span class="b" hidden>◈</span> Divebell</h1>
+    <small>lower it in, read what surfaces</small>
+  </div>
+  <div class="endpoint">
+    <input id="url" type="text" spellcheck="false"
+           placeholder="https://target/mcp   ·   MCP endpoint or any JSON-RPC URL" value="">
+    <label class="verify" title="Which protocol era and revision to speak. A revision implies its era.">
+      <select id="dialect" class="mini">
+        <option value="auto" data-era="auto" selected>auto · detect</option>
+        {% for v in protocol_versions %}
+        <option value="{{ v }}" data-era="{{ 'modern' if v in modern_versions else 'legacy' }}">{{ 'modern' if v in modern_versions else 'legacy' }} · {{ v }}</option>
+        {% endfor %}
+        <option value="" data-era="legacy">legacy · omit version header</option>
+      </select>
+    </label>
+    <button id="detect" class="small" title="Run the era-detection ladder and show its reasoning">detect</button>
+    <span class="era" id="era" title="Which protocol era this target answers to">era ?</span>
+    <label class="verify" title="Uncheck for self-signed / broken certs">
+      <input id="verify" type="checkbox" checked> verify TLS
+    </label>
+    <button id="descend" class="descend">Descend ▸ enumerate</button>
+  </div>
+</header>
+
+<nav class="views">
+  <button data-view="probe" class="on">Probe</button>
+  <button data-view="history">History <span class="n" id="histn">0</span></button>
+  <button data-view="repeater">Repeater</button>
+  <button data-view="intruder">Intruder</button>
+  <button data-view="stream">Stream <span class="n" id="streamn">0</span></button>
+  <button data-view="auth">Auth <span class="n" id="authn">—</span></button>
+  <button data-view="scan">Scan <span class="n" id="scann">—</span></button>
+</nav>
+
+<main>
+  <!-- ================= PROBE ================= -->
+  <section class="view on" id="view-probe">
+    <aside class="rail">
+      <div class="field">
+        <label for="headers">Headers &nbsp;<span style="color:var(--muted)">— one per line, <code>Key: value</code></span></label>
+        <textarea id="headers" rows="4" spellcheck="false"
+          placeholder="Authorization: Bearer eyJ...&#10;X-Api-Key: ..."></textarea>
+      </div>
+
+      <div>
+        <p class="group-title">Quick MCP methods</p>
+        <div class="quick">
+          <button data-rpc="tools/list">tools/list</button>
+          <button data-rpc="resources/list">resources/list</button>
+          <button data-rpc="prompts/list">prompts/list</button>
+          <button data-rpc="resources/templates/list">templates/list</button>
+          <button class="wide" data-rpc="initialize" data-init="1">initialize</button>
+          <button class="wide" id="discover" title="Mandatory on 2026-07-28. A -32601 here means the server is handshake-era.">server/discover</button>
+          <button class="wide" data-rpc="ping">ping</button>
+        </div>
+        <label class="verify claim" title="Divebell cannot answer a sampling/createMessage or roots/list request. Claim these only when you want to see what the server does with the offer.">
+          <input id="claimcaps" type="checkbox"> claim roots + sampling
+        </label>
+        <p class="hint">Quick buttons send a single call with whatever session
+          header you paste above. <b>Descend</b> runs the full handshake and
+          captures the session id for you.</p>
+      </div>
+
+      <div>
+        <p class="group-title">Builder</p>
+        <div class="tabs">
+          <button class="tab on" id="tab-tools"     data-mode="tools">tools</button>
+          <button class="tab"    id="tab-resources" data-mode="resources">resources</button>
+          <button class="tab"    id="tab-prompts"   data-mode="prompts">prompts</button>
+        </div>
+        <div class="toolbar-row" style="margin-top:10px">
+          <select id="pick"></select>
+          <button id="fire" class="descend">Call ▸</button>
+        </div>
+        <p class="tooldesc" id="pickdesc" hidden></p>
+        <p class="uri" id="pickuri" hidden></p>
+        <p class="mime" id="pickmime" hidden></p>
+        <div class="args" id="args"></div>
+        <p class="argerr" id="argerr" hidden></p>
+        <div id="builderactions" hidden>
+          <details class="preview" id="preview">
+            <summary id="previewlabel">params — what gets sent</summary>
+            <pre id="previewbody"></pre>
+          </details>
+          <div class="row" style="margin-top:8px">
+            <span class="grow"></span>
+            <button class="copy" id="toraw">→ raw editor</button>
+            <button class="copy" id="torepeater">→ repeater</button>
+          </div>
+        </div>
+        <p class="hint" id="builderhint">Run <b>Descend</b> to enumerate — Divebell then
+          builds a form for each tool, resource and prompt from what the server
+          published, so you don't hand-write the JSON.</p>
+      </div>
+
+      <div>
+        <p class="group-title">Raw JSON-RPC</p>
+        <div class="field">
+          <label for="method">method</label>
+          <input id="method" type="text" spellcheck="false" placeholder="tools/call">
+        </div>
+        <div class="field">
+          <label for="params">params <span style="color:var(--muted)">— JSON, optional</span></label>
+          <textarea id="params" rows="5" spellcheck="false"
+            placeholder='{"name":"some_tool","arguments":{}}'></textarea>
+        </div>
+        <div class="field row" style="margin-top:12px">
+          <label class="verify"><input id="asnote" type="checkbox"> as notification</label>
+          <span class="grow"></span>
+          <button id="rawsend">Send ▸</button>
+        </div>
+      </div>
+    </aside>
+
+    <section class="out" id="out">
+      <div class="empty" id="empty">
+        Point at an endpoint and hit <code>Descend</code>,<br>
+        or fire a single method with the quick buttons.
+      </div>
+    </section>
+  </section>
+
+  <!-- ================= HISTORY ================= -->
+  <section class="view" id="view-history">
+    <div class="split" style="flex:1">
+      <div class="pane" style="width:44%;border-right:1px solid var(--line)">
+        <div class="pane-head">
+          <span class="t">History</span>
+          <span id="histmeta"></span>
+          <span class="spacer"></span>
+          <button class="small" id="hist-curl" title="Copy the selected request as a curl command">copy as curl</button>
+          <button class="small" id="hist-export">export</button>
+          <button class="small danger" id="hist-clear">clear</button>
+        </div>
+        <div class="tablewrap">
+          <table class="grid" id="histtable">
+            <thead><tr>
+              <th>#</th><th>time</th><th>method</th><th>status</th><th>ms</th><th>bytes</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="pane" style="flex:1" id="histdetail"></div>
+    </div>
+  </section>
+
+  <!-- ================= REPEATER ================= -->
+  <section class="view" id="view-repeater">
+    <div class="pane" style="flex:1">
+      <div class="slotbar" id="slotbar"></div>
+      <div class="split" style="flex:1">
+        <div class="pane" style="width:46%;border-right:1px solid var(--line)">
+          <div class="pane-head">
+            <span class="t">Request</span>
+            <span class="spacer"></span>
+            <button class="small descend" id="rep-send">Send ▸</button>
+          </div>
+          <div class="editor">
+            <div class="field">
+              <label for="rep-url">url</label>
+              <div class="row">
+                <select id="rep-method" class="method">
+                  <option>POST</option><option>GET</option><option>DELETE</option>
+                  <option>OPTIONS</option><option>HEAD</option>
+                  <option>PUT</option><option>PATCH</option>
+                </select>
+                <input id="rep-url" type="text" spellcheck="false" class="grow">
+              </div>
+            </div>
+            <div class="field">
+              <label for="rep-headers">headers</label>
+              <textarea id="rep-headers" rows="6" spellcheck="false"></textarea>
+            </div>
+            <div class="field" style="flex:1;display:flex;flex-direction:column">
+              <label for="rep-body">body <span style="color:var(--muted)">— sent verbatim</span><span id="rep-bodynote" class="bodynote" hidden> · dropped for this method</span></label>
+              <textarea id="rep-body" class="body" rows="14" spellcheck="false"></textarea>
+            </div>
+            <div class="row">
+              <button class="small" id="rep-pretty">pretty-print JSON</button>
+              <button class="small" id="rep-tointruder">→ intruder</button>
+              <span class="grow"></span>
+              <button class="small danger" id="rep-close">close tab</button>
+            </div>
+          </div>
+        </div>
+        <div class="pane" style="flex:1" id="rep-response"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= INTRUDER ================= -->
+  <section class="view" id="view-intruder">
+    <div class="split" style="flex:1">
+      <div class="pane" style="width:40%;border-right:1px solid var(--line)">
+        <div class="pane-head">
+          <span class="t">Attack</span>
+          <span class="spacer"></span>
+          <button class="small descend" id="int-start">Start ▸</button>
+          <button class="small danger" id="int-stop" disabled>Stop</button>
+        </div>
+        <div class="bar">
+          <label>type
+            <select id="int-type">
+              <option value="sniper">sniper</option>
+              <option value="ram">battering ram</option>
+            </select>
+          </label>
+          <label>conc <input id="int-conc" type="number" value="4" min="1" max="16"></label>
+          <label>delay <input id="int-delay" type="number" value="0" min="0" max="5000">ms</label>
+          <label>grep <input id="int-grep" type="text" placeholder="match in response"></label>
+          <label title="Escape payloads so they stay valid inside a JSON string. Turn off to send breaking characters."><input id="int-escape" type="checkbox" checked> json-escape</label>
+        </div>
+        <div class="editor">
+          <div class="field">
+            <label for="int-url">url</label>
+            <input id="int-url" type="text" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="int-headers">headers</label>
+            <textarea id="int-headers" rows="4" spellcheck="false"></textarea>
+          </div>
+          <div class="field">
+            <label for="int-body">body — wrap each insertion point in <code>§…§</code></label>
+            <textarea id="int-body" class="body" rows="12" spellcheck="false"></textarea>
+          </div>
+          <p class="positions" id="int-positions" style="padding:0"></p>
+          <div class="field">
+            <label for="int-payloads">payloads — one per line</label>
+            <textarea id="int-payloads" rows="8" spellcheck="false"></textarea>
+          </div>
+          <div class="row" style="flex-wrap:wrap">
+            <button class="small" data-preset="numbers">0–50</button>
+            <button class="small" data-preset="tools">tool names</button>
+            <button class="small" data-preset="uris">resource uris</button>
+            <button class="small" data-preset="traversal">traversal</button>
+            <button class="small" data-preset="fuzz">fuzz</button>
+            <span class="grow"></span>
+            <button class="small" id="int-automark">auto-mark §values§</button>
+          </div>
+        </div>
+      </div>
+      <div class="pane" style="flex:1">
+        <div class="pane-head">
+          <span class="t">Results</span>
+          <span id="int-meta"></span>
+          <span class="spacer"></span>
+          <button class="small" id="int-export">export</button>
+        </div>
+        <div class="progress"><div class="fill" id="int-fill"></div></div>
+        <div class="tablewrap" style="flex:0 0 45%">
+          <table class="grid" id="inttable">
+            <thead><tr>
+              <th>#</th><th>pos</th><th>payload</th><th>status</th>
+              <th>rpc</th><th>ms</th><th>bytes</th><th>grep</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pane" style="flex:1;border-top:1px solid var(--line)" id="int-detail"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= STREAM ================= -->
+  <section class="view" id="view-stream">
+    <div class="split" style="flex:1">
+      <div class="pane" style="width:36%;border-right:1px solid var(--line)">
+        <div class="pane-head">
+          <span class="t">Channel</span>
+          <span class="spacer"></span>
+          <button class="small descend" id="st-open">Open ▸</button>
+          <button class="small danger" id="st-stop" disabled>Stop</button>
+        </div>
+        <div class="editor">
+          <div class="field">
+            <label for="st-mode">what to open</label>
+            <select id="st-mode">
+              <option value="listen">subscriptions/listen — modern change stream</option>
+              <option value="get">GET — handshake-era listening stream</option>
+              <option value="call">a tools/call, watched live</option>
+              <option value="raw">custom POST body</option>
+            </select>
+          </div>
+
+          <div id="st-listen-opts">
+            <p class="group-title" style="margin-top:4px">notifications to request</p>
+            <label class="verify"><input type="checkbox" id="st-tools" checked> toolsListChanged</label>
+            <label class="verify"><input type="checkbox" id="st-prompts"> promptsListChanged</label>
+            <label class="verify"><input type="checkbox" id="st-resources"> resourcesListChanged</label>
+            <div class="field" style="margin-top:10px">
+              <label for="st-uris">resourceSubscriptions <span style="color:var(--muted)">— one URI per line</span></label>
+              <textarea id="st-uris" rows="3" spellcheck="false" placeholder="file:///project/config.json"></textarea>
+            </div>
+          </div>
+
+          <div id="st-call-opts" hidden>
+            <div class="field">
+              <label for="st-tool">tool</label>
+              <select id="st-tool"></select>
+            </div>
+            <div class="field">
+              <label for="st-args">arguments <span style="color:var(--muted)">— JSON</span></label>
+              <textarea id="st-args" rows="4" spellcheck="false">{}</textarea>
+            </div>
+            <label class="verify" title="Adds _meta.progressToken so the server may report progress. Without it, servers must not send progress notifications for this request."><input type="checkbox" id="st-progress" checked> ask for progress</label>
+          </div>
+
+          <div id="st-raw-opts" hidden>
+            <div class="field">
+              <label for="st-body">body <span style="color:var(--muted)">— sent verbatim</span></label>
+              <textarea id="st-body" class="body" rows="8" spellcheck="false"></textarea>
+            </div>
+          </div>
+
+          <div class="row" style="flex-wrap:wrap;margin-top:4px">
+            <label class="verify">stop after <input id="st-max" type="number" value="120" min="1" max="900" style="width:70px"> s</label>
+            <label class="verify">idle limit <input id="st-idle" type="number" value="60" min="1" max="900" style="width:70px"> s</label>
+          </div>
+          <p class="hint">The stream closes when you hit Stop, when the server closes it,
+            or when either budget runs out — whichever comes first. Frames land in
+            History as one exchange when the channel closes.</p>
+        </div>
+      </div>
+
+      <div class="pane" style="flex:1">
+        <div class="pane-head">
+          <span class="t">Frames</span>
+          <span id="st-state" class="meta">idle</span>
+          <span class="spacer"></span>
+          <label class="verify"><input type="checkbox" id="st-follow" checked> follow</label>
+          <label class="verify"><input type="checkbox" id="st-keepalives"> keep-alives</label>
+          <button class="small" id="st-clear">clear</button>
+        </div>
+        <div class="progress"><div class="fill" id="st-fill"></div></div>
+        <div class="tablewrap" style="flex:0 0 46%">
+          <table class="grid" id="sttable">
+            <thead><tr>
+              <th>#</th><th>+ms</th><th>kind</th><th>method / summary</th><th>bytes</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pane" style="flex:1;border-top:1px solid var(--line)" id="st-detail"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= AUTH ================= -->
+  <section class="view" id="view-auth">
+    <div class="split" style="flex:1">
+      <div class="pane" style="width:38%;border-right:1px solid var(--line)">
+        <div class="editor">
+          <div>
+            <p class="group-title">1 · Discovery <span style="color:var(--muted);font-weight:400">— no credential needed</span></p>
+            <button id="au-discover" class="descend" style="width:100%">Map the auth chain ▸</button>
+            <p class="hint">Provokes a challenge, reads <code>WWW-Authenticate</code>, then
+              follows RFC&nbsp;9728 to the resource metadata and RFC&nbsp;8414 / OpenID
+              Discovery to every authorization server behind it.</p>
+          </div>
+
+          <div>
+            <p class="group-title">2 · Client</p>
+            <div class="field">
+              <label for="au-client">client_id <span style="color:var(--muted)">— paste one, or an https:// metadata document URL</span></label>
+              <input id="au-client" type="text" spellcheck="false" placeholder="not registered yet">
+            </div>
+            <div class="field">
+              <label for="au-scope">scope</label>
+              <input id="au-scope" type="text" spellcheck="false" placeholder="taken from the challenge">
+            </div>
+            <div class="field">
+              <label for="au-redirect">redirect_uri</label>
+              <input id="au-redirect" type="text" spellcheck="false" readonly>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <button class="small" id="au-register" title="RFC 7591 — deprecated, but still what most servers offer">register dynamically</button>
+            </div>
+          </div>
+
+          <div>
+            <p class="group-title">3 · Authorize</p>
+            <button id="au-authorize" class="descend" style="width:100%">Start PKCE flow ▸</button>
+            <p class="hint">Opens the authorization server in a window. You approve there;
+              Divebell never sees your password. The code verifier stays in this tab and
+              the proxy keeps no copy of it.</p>
+            <div class="field" style="margin-top:12px">
+              <label>access token
+                <span style="color:var(--muted)">— held in this tab only, never stored</span></label>
+              <div class="row">
+                <input id="au-token" type="password" spellcheck="false" class="grow" placeholder="none yet — or paste one you already hold">
+                <button class="small" id="au-reveal" title="show/hide">show</button>
+              </div>
+            </div>
+            <label class="verify" style="margin-top:10px"><input type="checkbox" id="au-use"> send this token on every request</label>
+          </div>
+
+          <div>
+            <p class="group-title">4 · Checks</p>
+            <div class="field">
+              <label for="au-foreign">a token for a <em>different</em> audience
+                <span style="color:var(--muted)">— optional</span></label>
+              <input id="au-foreign" type="password" spellcheck="false" placeholder="from another resource in your lab">
+            </div>
+            <label class="verify" style="margin-top:10px" title="Sends a real token in a URL. It will land in the target's access logs.">
+              <input type="checkbox" id="au-query"> also try the token in the query string
+            </label>
+            <button id="au-check" class="descend" style="width:100%;margin-top:10px">Run checks ▸</button>
+            <p class="hint">Point these only at servers you are authorized to test.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane" style="flex:1">
+        <div class="pane-head">
+          <span class="t">Findings</span>
+          <span id="au-state" class="meta">nothing run yet</span>
+          <span class="spacer"></span>
+          <button class="small" id="au-copy">copy report</button>
+        </div>
+        <div class="pane-body" id="au-out">
+          <div class="empty">Map the auth chain to see what a target exposes<br>before you hold any credential for it.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SCAN ================= -->
+  <section class="view" id="view-scan">
+    <div class="split" style="flex:1">
+      <div class="pane" style="width:32%;border-right:1px solid var(--line)">
+        <div class="editor">
+          <div>
+            <button id="sc-run" class="descend" style="width:100%">Scan this target ▸</button>
+            <label class="verify" style="margin-top:12px" title="Read what the server published and reason about it, without sending a single extra request.">
+              <input type="checkbox" id="sc-passive"> passive only — no extra requests
+            </label>
+            <p class="hint">The scan enumerates the target itself rather than
+              trusting anything already on screen, so every conclusion has a
+              request behind it in the same run. Only point it at servers you are
+              authorized to test.</p>
+          </div>
+
+          <div>
+            <p class="group-title">Active probes</p>
+            <label class="verify"><input type="checkbox" class="sc-check" value="origin" checked> Origin validation</label>
+            <label class="verify"><input type="checkbox" class="sc-check" value="version" checked> protocol version handling</label>
+            <label class="verify"><input type="checkbox" class="sc-check" value="headers" checked> header/body agreement</label>
+            <label class="verify"><input type="checkbox" class="sc-check" value="session" checked> session handling</label>
+            <label class="verify"><input type="checkbox" class="sc-check" value="unauth" checked> unauthenticated access</label>
+            <p class="hint">Passive checks — schema hygiene, capability honesty and the
+              injection surface — always run: they cost nothing.</p>
+          </div>
+
+          <div id="sc-coverage"></div>
+        </div>
+      </div>
+
+      <div class="pane" style="flex:1">
+        <div class="pane-head">
+          <span class="t">Report</span>
+          <span id="sc-state" class="meta">nothing scanned yet</span>
+          <span class="spacer"></span>
+          <button class="small" id="sc-md">copy as markdown</button>
+          <button class="small" id="sc-json">export</button>
+        </div>
+        <div class="tally" id="sc-tally" hidden></div>
+        <div class="pane-body" id="sc-out">
+          <div class="empty">Point Divebell at a server and scan it.<br>
+            Findings cite the requirement they rest on.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+window.PROTOCOL_VERSION = "{{ protocol_version }}";
+window.MODERN_VERSIONS = {{ modern_versions|tojson }};
+window.ERROR_NAMES = {{ error_names|tojson }};
+</script>
+<script src="{{ url_for('static', filename='divebell.js') }}"></script>
+</body>
+</html>

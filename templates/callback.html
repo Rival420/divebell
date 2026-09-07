@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Divebell — authorization callback</title>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='divebell-icon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='divebell.css') }}">
+<div style="padding:40px;font-family:var(--sans);color:var(--text)">
+  <h1 style="font-family:var(--mono);font-size:18px;margin:0 0 12px">
+    <img class="mark" src="{{ url_for('static', filename='divebell-icon.png') }}"
+         alt="" onerror="this.hidden=true;this.nextElementSibling.hidden=false"
+    ><span style="color:var(--amber)" hidden>◈</span> Divebell
+  </h1>
+  <p id="msg" style="color:var(--muted);font-size:13px">Handing the result back…</p>
+</div>
+<script>
+/* Nothing is stored here. The parameters go straight back to the window that
+   opened this one, which holds the code verifier — the proxy never sees either. */
+(function(){
+  const q = new URLSearchParams(location.search);
+  const payload = {
+    source: "divebell-oauth",
+    code: q.get("code"), state: q.get("state"), iss: q.get("iss"),
+    error: q.get("error"), error_description: q.get("error_description"),
+  };
+  const msg = document.getElementById("msg");
+  if(window.opener){
+    window.opener.postMessage(payload, location.origin);
+    msg.textContent = payload.error
+      ? "Authorization failed: " + payload.error + ". You can close this window."
+      : "Authorization code returned. You can close this window.";
+    setTimeout(() => window.close(), 1200);
+  }else{
+    msg.textContent = "Open this flow from Divebell's Auth view — there is no window to return to.";
+  }
+})();
+</script>
