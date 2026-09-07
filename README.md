@@ -11,10 +11,23 @@
   <img alt="Docker" src="https://img.shields.io/badge/run-docker%20compose-0c3a55?style=flat-square">
 </p>
 
-**An interception console for JSON-RPC and Model Context Protocol servers.**
+**A client-side console for probing JSON-RPC and Model Context Protocol servers.**
 Point it at an endpoint, hit **Descend**, and read what surfaces — then take any
 exchange apart, replay it, fuzz it, watch it live, or scan the server for the
 things the specification says it must get right.
+
+> [!IMPORTANT]
+> **Divebell originates traffic; it does not yet intercept it.**
+>
+> Every request comes from Divebell itself. It is a *forward* proxy in the sense
+> that the browser never talks to the target directly — the Flask app does, which
+> is how it sidesteps CORS and captures the full wire exchange. It is **not** an
+> intercepting proxy: you cannot point Claude Desktop, Cursor or an agent at
+> Divebell and watch that client's real traffic flow through it.
+>
+> If you are looking for Burp's *Proxy* tab, it is not here yet. Everything
+> around it — Repeater, Intruder, History with full wire capture, and a
+> conformance scanner — is. See [Not implemented](#not-implemented).
 
 ---
 
@@ -329,9 +342,11 @@ Constants at the top of `app.py`:
 
 ## Architecture
 
-The browser never talks to the target. Everything is proxied through a small
-Flask app, which sidesteps CORS, negotiates both `application/json` and
-`text/event-stream`, and records the full wire exchange in both directions.
+The browser never talks to the target. Every request Divebell makes is forwarded
+through a small Flask app, which sidesteps CORS, negotiates both
+`application/json` and `text/event-stream`, and records the full wire exchange in
+both directions. "Proxy" here means *forwarding on Divebell's own behalf* — not
+standing in the path of another client's traffic.
 
 ```
 app.py                     exchange() → Dialect → Conversation → the routes
@@ -396,6 +411,17 @@ Every view is a thin client over these:
 Stated plainly, because a probe that quietly skips things is worse than one that
 does less:
 
+- **An intercepting proxy.** The headline gap. Divebell cannot yet sit between a
+  real MCP client and a server, capture what passes, hold a request while you
+  edit it, and forward it on. The pieces are mostly here — full wire capture, a
+  history, a repeater that sends verbatim bodies, dialect-aware request building
+  — but the listener is not. Doing it properly means an HTTP endpoint that
+  accepts an arbitrary MCP client's requests, an interception queue with
+  forward/drop/edit, upstream forwarding that preserves the session or `_meta`
+  the client established, streaming passthrough so SSE responses are relayed
+  frame by frame rather than buffered, and CA-signed TLS interception for HTTPS
+  targets. For stdio-based clients it also means a shim binary the client
+  launches instead of the real server.
 - **stdio transport.** Divebell is HTTP-only; a large share of MCP servers are
   subprocesses speaking newline-delimited JSON-RPC.
 - **`completion/complete`**, `logging/setLevel`, and the `_meta` log-level field.

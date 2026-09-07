@@ -1,10 +1,12 @@
 """
-Divebell — a JSON-RPC / MCP interception console.
+Divebell — a JSON-RPC / MCP probing console.
 
 Lower it into an unknown endpoint and read what surfaces.
 
-The browser never talks to the target directly. Every request is proxied
-through this Flask app, which:
+Divebell originates every request it makes; it is not an intercepting proxy
+and does not stand in the path of another client's traffic. The browser never
+talks to the target directly — this Flask app forwards on Divebell's behalf,
+which:
   * sidesteps CORS entirely (the whole point of a server-side proxy),
   * negotiates both `application/json` and `text/event-stream` responses,
   * parses SSE-framed JSON-RPC replies back into plain objects, reading
@@ -374,7 +376,7 @@ def exchange(
 
     started = time.perf_counter()
     try:
-        # Do not follow redirects. An interception console that quietly chases a
+        # Do not follow redirects. A console that quietly chases a
         # 302 hides the hop — and the hop is often the interesting part, whether
         # it is an http→https upgrade, a path rewrite, or an OAuth callback.
         resp = session.send(prep, verify=verify, timeout=timeout, stream=True,
