@@ -1,12 +1,12 @@
-/* Divebell — JSON-RPC / MCP interception console */
+/* Divebell: console for probing JSON-RPC and MCP servers */
 
 /*
  * Palette sampled from the banner: a near-black ocean ground, the mint of the
  * wordmark, the cyan of the helmet rim, and the blues of deep water.
  *
  * `--accent` is the one brand colour and is spent on interactive and active
- * things only. Severity keeps its own scale — warn and err are semantic, never
- * decorative, so a warning can never be mistaken for a button.
+ * things only. Severity keeps its own scale: warn and err are semantic and
+ * never decorative, so a warning cannot be mistaken for a button.
  */
 :root{
   --bg:#000810;          /* the banner's ground */

@@ -1,5 +1,5 @@
 /*
- * Divebell — client.
+ * Divebell client.
  *
  * Everything that leaves the browser goes through the Flask proxy, and every
  * exchange it performs comes back with the full wire record. That record is
@@ -12,8 +12,8 @@ const $  = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const PROTOCOL = window.PROTOCOL_VERSION || "2025-06-18";
 
-/* Headers requests/urllib3 recompute per send — carrying them into an editable
- * request only invites a stale Content-Length. */
+/* Headers that requests and urllib3 recompute on every send. Carrying them
+ * into an editable request only invites a stale Content-Length. */
 const SEED_SKIP = new Set(["content-length", "connection", "accept-encoding"]);
 
 function esc(s){
@@ -26,7 +26,7 @@ function el(tag, cls, text){
   return n;
 }
 function bytes(n){
-  if(n === undefined || n === null) return "—";
+  if(n === undefined || n === null) return "-";
   if(n < 1024) return n + " B";
   if(n < 1024 * 1024) return (n / 1024).toFixed(1) + " kB";
   return (n / 1048576).toFixed(1) + " MB";
@@ -66,7 +66,7 @@ async function post(path, body){
 }
 
 /* ===================================================================== *
- * wire rendering — the actual HTTP text, both directions
+ * wire rendering: the actual HTTP text, both directions
  * ===================================================================== */
 function rawRequestText(w){
   if(!w) return "(no request)";
@@ -85,7 +85,7 @@ function rawRequestText(w){
   return lines.join("\n") + "\n\n" + (w.body || "");
 }
 function rawResponseText(w, err){
-  if(!w) return err ? "(no response — " + err + ")" : "(no response)";
+  if(!w) return err ? "(no response: " + err + ")" : "(no response)";
   const lines = [`HTTP/1.1 ${w.status} ${w.reason || ""}`.trim()];
   for(const [k, v] of Object.entries(w.headers || {})) lines.push(`${k}: ${v}`);
   return lines.join("\n") + "\n\n" + (w.body || "");
@@ -142,7 +142,7 @@ function halfPane(which, ex, opts){
     head.appendChild(el("span", "", `${ex.elapsed_ms} ms`));
     head.appendChild(el("span", "", bytes(w && w.bytes)));
     if(ex.stream_truncated)
-      head.appendChild(el("span", "trunc", "stream still open — read capped"));
+      head.appendChild(el("span", "trunc", "stream still open, read capped"));
   }else if(opts.actions){
     for(const [label, fn] of opts.actions){
       const b = el("button", "small", label);
@@ -154,7 +154,7 @@ function halfPane(which, ex, opts){
   head.appendChild(el("span", "spacer"));
   const seg = el("div", "seg");
   // A buffered SSE response answered with one frame but may have carried
-  // several — the progress notifications are part of what the server said.
+  // several. The progress notifications are part of what the server said.
   const many = which === "res" && (ex.frames || []).length > 1;
   for(const m of (many ? ["pretty", "frames", "raw"] : ["pretty", "raw"])){
     const b = el("button", wireMode[which] === m ? "on" : "", m);
@@ -188,9 +188,10 @@ function paneContent(which, ex){
       ? ex.request
       : (w.request && w.request.body) || "";
     if(payload === ""){
-      // GET/DELETE/HEAD/OPTIONS carry no body — say so rather than show a blank pane.
+      // GET, DELETE, HEAD and OPTIONS carry no body. Say so, rather than
+      // showing a blank pane.
       const m = (w.request && w.request.method) || "request";
-      return `<pre><span class="tok-null">— no body (${esc(m)}) — see raw for the request line —</span></pre>`;
+      return `<pre><span class="tok-null">no body (${esc(m)}). See raw for the request line.</span></pre>`;
     }
     return `<pre>${highlight(payload)}</pre>`;
   }
@@ -203,7 +204,7 @@ function paneContent(which, ex){
 
 /* Every SSE frame the response carried, in the order it arrived. */
 function framesList(frames){
-  if(!frames.length) return `<pre><span class="tok-null">— no frames —</span></pre>`;
+  if(!frames.length) return `<pre><span class="tok-null">no frames</span></pre>`;
   return `<div class="frames">` + frames.map(f => {
     if(f.kind === "comment")
       return `<div class="fr">${f.seq}. <b>keep-alive</b> ${esc(f.raw || "")}</div>`;
@@ -216,7 +217,7 @@ function framesList(frames){
 }
 
 /* ===================================================================== *
- * history — every exchange lands here
+ * history: every exchange lands here
  * ===================================================================== */
 const HIST_MAX = 500;
 let history = [];
@@ -267,8 +268,8 @@ function selectExchange(id){
   exchangePanel($("#histdetail"), byId(id), {
     placeholder: "select an exchange",
     actions: [
-      ["→ repeater", ex => { newSlot(ex); showView("repeater"); }],
-      ["→ intruder", ex => { seedIntruder(ex); showView("intruder"); }],
+      ["to repeater", ex => { newSlot(ex); showView("repeater"); }],
+      ["to intruder", ex => { seedIntruder(ex); showView("intruder"); }],
     ],
   });
 }
@@ -288,7 +289,7 @@ let sessionId = null;
 
 /*
  * Dialect selection. A revision implies its era, so one control carries both.
- * `auto` defers to whatever the detection ladder found for this origin — the
+ * `auto` defers to whatever the detection ladder found for this origin. The
  * spec asks clients to cache that determination per origin, and this is where
  * it lives.
  */
@@ -327,7 +328,7 @@ function ctx(){
 }
 /*
  * Header layering. The held credential belongs on every request that is meant
- * to be authenticated — including the handshake, which is why this is separate
+ * to be authenticated, including the handshake. That is why this is separate
  * from the session id the handshake itself produces.
  */
 function withAuth(h){
@@ -352,7 +353,7 @@ function initParams(){
 /*
  * Only offer `roots`/`sampling` when the operator asks for it. Divebell has no
  * way to answer a server that takes the offer up, and the server then blocks
- * until it times out — so claiming them by default is a lie that hangs targets.
+ * until it times out, so claiming them by default hangs targets.
  */
 function claimedCaps(){
   return $("#claimcaps").checked ? {roots: {listChanged: true}, sampling: {}} : {};
@@ -391,7 +392,7 @@ function renderEra(){
     chip.textContent = `forced ${choice.era}`;
     chip.title = found
       ? `Detection said ${found.era}${found.version ? " " + found.version : ""}, but you pinned this.`
-      : "Dialect pinned by hand — detection is not consulted.";
+      : "Dialect pinned by hand. Detection is not consulted.";
     return;
   }
   if(!found){
@@ -417,7 +418,7 @@ function needUrl(){
 function busy(on){
   const b = $("#descend");
   b.disabled = on;
-  b.innerHTML = on ? '<span class="spin"></span> descending…' : "Descend ▸ enumerate";
+  b.innerHTML = on ? '<span class="spin"></span> descending…' : "Descend";
 }
 
 async function raw(method, params, notification, extraHeaders){
@@ -447,7 +448,7 @@ async function raw(method, params, notification, extraHeaders){
  */
 function absorbDetection(url, found){
   if(!found) return;
-  for(const e of (found.exchanges || [])) record(e, `${e.method || "GET"} · detect`);
+  for(const e of (found.exchanges || [])) record(e, `${e.method || "GET"} (detect)`);
   rememberEra(url, found);
 }
 
@@ -514,7 +515,7 @@ function versionOffer(steps){
   return "";
 }
 
-/* A 401 or 403 is not a dead end — it is the start of the discovery chain. */
+/* A 401 or 403 is the start of the discovery chain, not a dead end. */
 function challengeOffer(steps){
   const hit = steps.find(s => s.status === 401 || s.status === 403);
   if(!hit) return "";
@@ -524,7 +525,7 @@ function challengeOffer(steps){
        <code>${esc(hit.step || hit.method || "a call")}</code>.
        ${challenge ? "Its challenge names where the authorization metadata lives."
                    : "It sent no <code>WWW-Authenticate</code> header to work from."}</p>
-    <div class="row"><button class="small" data-auth="1">map the auth chain ▸</button></div>
+    <div class="row"><button class="small" data-auth="1">map the auth chain</button></div>
   </div>`;
 }
 
@@ -555,7 +556,7 @@ function statusLine(r){
   const err = r.error ? `<span style="color:var(--err)">${esc(r.error)}</span>` : "";
   return `<div class="status">
     <span class="dot ${ok ? "ok" : "err"}"></span>
-    <span class="code">HTTP ${r.status || "—"}</span>
+    <span class="code">HTTP ${r.status || "-"}</span>
     <span class="meta">${r.elapsed_ms || 0} ms</span>
     ${sid} ${err}
   </div>`;
@@ -566,7 +567,7 @@ function card(method, r, extraTag, exId){
   const tag = extraTag !== undefined ? extraTag
             : (r.error ? "transport error" : `HTTP ${r.status}`);
   const payload = r.error ? {error: r.error} : (r.response ?? {"_empty": "no body (202/204)"});
-  const wire = exId ? `<button class="wirebtn" data-ex="${exId}">wire ▸</button>` : "";
+  const wire = exId ? `<button class="wirebtn" data-ex="${exId}">wire</button>` : "";
   return `<details class="card" open>
     <summary>
       <span class="chev">▸</span>
@@ -599,7 +600,7 @@ function renderProbe(r){
     ${r.session_id
       ? `<span class="sid">session ${esc(r.session_id)}</span>`
       : (r.era === "modern"
-          ? '<span class="meta">stateless — no session by design</span>'
+          ? '<span class="meta">stateless, no session by design</span>'
           : '<span class="meta">no session id returned</span>')}
   </div>`;
   html += versionOffer(steps);
@@ -640,12 +641,12 @@ function header(title){
 }
 
 /* ===================================================================== *
- * builder — tools / resources / prompts share one form engine
+ * builder: tools, resources and prompts share one form engine
  * ===================================================================== */
 const METHODS = {
-  tools:     {method: "tools/call",     verb: "Call ▸", empty: "no tools"},
-  resources: {method: "resources/read", verb: "Read ▸", empty: "no resources"},
-  prompts:   {method: "prompts/get",    verb: "Get ▸",  empty: "no prompts"},
+  tools:     {method: "tools/call",     verb: "Call", empty: "no tools"},
+  resources: {method: "resources/read", verb: "Read", empty: "no resources"},
+  prompts:   {method: "prompts/get",    verb: "Get",  empty: "no prompts"},
 };
 let catalog = {tools: [], resources: [], prompts: []};
 let mode = "tools";
@@ -696,7 +697,7 @@ function mergeResources(list){
   }
 }
 
-/* --- RFC 6570 URI templates (levels 1–3, which is what MCP servers use) --- */
+/* --- RFC 6570 URI templates (levels 1 to 3, which is what MCP servers use) --- */
 const TPL = /\{([+#./;?&]?)([^}]+)\}/g;
 
 function templateVars(tpl){
@@ -732,8 +733,8 @@ function expandTemplate(tpl, values){
  * A modern server may designate tool parameters to be mirrored into
  * `Mcp-Param-{Name}` headers, and MUST reject a call whose headers disagree
  * with its body. Clients MUST honour the annotation, and MUST reject a tool
- * whose annotation breaks the rules — but a probe that silently hid such a
- * tool would be hiding evidence, so Divebell flags it and still lets you fire.
+ * whose annotation breaks the rules. Hiding such a tool would hide evidence,
+ * so Divebell flags it and still lets you fire.
  * ---------------------------------------------------------------------- */
 const TCHAR = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const HEADER_SAFE = /^[\x21-\x7e](?:[\x20\x09\x21-\x7e]*[\x21-\x7e])?$/;
@@ -752,7 +753,7 @@ function headerValue(v){
 /*
  * Collect every `x-mcp-header` in a tool schema and check it against the
  * constraints. `pure` tracks whether we are still on a chain of `properties`
- * keys — an annotation reached any other way is invalid by definition.
+ * keys. An annotation reached any other way is invalid by definition.
  */
 function xMcpAnnotations(schema){
   const found = [], problems = [];
@@ -837,7 +838,7 @@ function fillPicker(){
   sel.innerHTML = "";
   btn.textContent = METHODS[mode].verb;
   if(!items.length){
-    sel.innerHTML = `<option value="">— ${METHODS[mode].empty} loaded —</option>`;
+    sel.innerHTML = `<option value="">${METHODS[mode].empty} loaded</option>`;
     sel.disabled = btn.disabled = true;
     $("#builderhint").hidden = false;
     renderBuilder();
@@ -865,7 +866,7 @@ function renderBuilder(){
   for(const id of ["#pickdesc", "#pickuri", "#pickmime"]) $(id).hidden = true;
   if(!it){ $("#builderactions").hidden = true; return; }
 
-  $("#previewlabel").textContent = METHODS[mode].method + " params — what gets sent";
+  $("#previewlabel").textContent = METHODS[mode].method + " params, as they will be sent";
   if(it.description){
     $("#pickdesc").hidden = false;
     $("#pickdesc").textContent = it.description;
@@ -888,7 +889,7 @@ function renderBuilder(){
         host.appendChild(buildField(v.name,
           {type: "string", description: "URI template variable"}, true));
     }else{
-      host.appendChild(note("no parameters — reads this URI directly"));
+      host.appendChild(note("no parameters. Reads this URI directly"));
     }
   }else{
     const args = Array.isArray(it.arguments) ? it.arguments : [];
@@ -913,9 +914,9 @@ function annotationNotice(host, schema){
   if(found.length){
     const modern = activeDialect().era === "modern";
     const p = el("p", "warn");
-    p.textContent = found.map(a => `${a.path.join(".")} → Mcp-Param-${a.name}`).join(", ")
-      + (modern ? " — mirrored into headers on send."
-                : " — only mirrored in the modern dialect.");
+    p.textContent = found.map(a => `${a.path.join(".")} becomes Mcp-Param-${a.name}`).join(", ")
+      + (modern ? ". Mirrored into headers on send."
+                : ". Only mirrored in the modern dialect.");
     host.appendChild(p);
   }
 }
@@ -961,12 +962,12 @@ function buildField(key, sub, req){
   let element, kind = type;
   if(isEnum || type === "boolean"){
     // Both render as a picker. Lead with an empty option unless the schema
-    // states a default — otherwise a required flag like `force` would silently
-    // send the first value the user never picked.
+    // states a default. Otherwise a required flag like `force` would quietly
+    // send the first value, which the user never picked.
     kind = "choice";
     element = document.createElement("select");
-    if(sub.default === undefined) element.appendChild(opt("", req ? "— choose —" : "— unset —"));
-    else if(!req)                 element.appendChild(opt("", "— unset —"));
+    if(sub.default === undefined) element.appendChild(opt("", req ? "choose one" : "unset"));
+    else if(!req)                 element.appendChild(opt("", "unset"));
     for(const v of (isEnum ? sub.enum : [true, false]))
       element.appendChild(opt(JSON.stringify(v), typeof v === "string" ? v : String(v)));
     if(sub.default !== undefined) element.value = JSON.stringify(sub.default);
@@ -1005,7 +1006,7 @@ function rawArgsField(){
   const wrap = el("div", "arg");
   const lab = el("label");
   lab.appendChild(el("span", "nm", "arguments"));
-  lab.appendChild(el("span", "ty", "raw JSON — no schema published"));
+  lab.appendChild(el("span", "ty", "raw JSON, no schema published"));
   wrap.appendChild(lab);
   const t = document.createElement("textarea");
   t.rows = 4;
@@ -1024,8 +1025,8 @@ function opt(value, text){
 }
 
 /*
- * Read the form into a plain object. `strict` turns required-field checks on —
- * the live preview stays quiet while you type, the send button does not.
+ * Read the form into a plain object. `strict` turns required-field checks on.
+ * The live preview stays quiet while you type. The send button does not.
  */
 function collectArgs(strict){
   const args = {};
@@ -1038,7 +1039,7 @@ function collectArgs(strict){
       if(!text) return {};
       let v;
       try{ v = JSON.parse(text); }
-      catch(e){ return bad(f, "arguments: invalid JSON — " + e.message); }
+      catch(e){ return bad(f, "arguments: invalid JSON. " + e.message); }
       if(v === null || typeof v !== "object" || Array.isArray(v))
         return bad(f, "arguments must be a JSON object");
       return v;
@@ -1059,7 +1060,7 @@ function collectArgs(strict){
     }else if(f.type === "object" || f.type === "array"){
       let v;
       try{ v = JSON.parse(raw); }
-      catch(e){ return bad(f, f.key + ": invalid JSON — " + e.message); }
+      catch(e){ return bad(f, f.key + ": invalid JSON. " + e.message); }
       args[f.key] = v;
     }else{
       args[f.key] = raw;
@@ -1086,13 +1087,13 @@ function updatePreview(){
     out.innerHTML = highlight(buildParams(false));
     $("#argerr").hidden = true;
   }catch(e){
-    out.innerHTML = `<span class="tok-null">— ${esc(e.message)} —</span>`;
+    out.innerHTML = `<span class="tok-null">${esc(e.message)}</span>`;
   }
 }
 
 async function fire(){
   if(needUrl()) return;
-  if(!selected()){ alert("Enumerate first — hit Descend."); return; }
+  if(!selected()){ alert("Enumerate first. Hit Descend."); return; }
   let params;
   try{ params = buildParams(true); }
   catch(e){
@@ -1116,7 +1117,7 @@ async function fire(){
 }
 
 /* The repeater and intruder start from a real message, so it has to be shaped
- * for whichever era is active — including the _meta block a modern server
+ * for whichever era is active, including the _meta block a modern server
  * requires. */
 function builderBody(){
   const params = buildParams(false);
@@ -1191,7 +1192,8 @@ function loadSlot(){
     {placeholder: "send the request to see the response"});
 }
 
-/* GET/DELETE/HEAD/OPTIONS carry no body — say so rather than silently dropping it. */
+/* GET, DELETE, HEAD and OPTIONS carry no body. Say so, rather than dropping
+ * it silently. */
 const BODYLESS = new Set(["GET", "HEAD", "DELETE", "OPTIONS"]);
 function markBodyless(){
   $("#rep-bodynote").hidden = !BODYLESS.has($("#rep-method").value);
@@ -1214,7 +1216,7 @@ async function repSend(){
     loadSlot();
   }finally{
     b.disabled = false;
-    b.textContent = "Send ▸";
+    b.textContent = "Send";
   }
 }
 
@@ -1251,7 +1253,8 @@ function applyPayloads(stripped, positions, values){
   return out + stripped.slice(cur);
 }
 
-/* Wrap every scalar under `params` in markers — the values worth fuzzing. */
+/* Wrap every scalar under `params` in markers. Those are the values worth
+ * fuzzing. */
 function autoMark(bodyText){
   let doc;
   try{ doc = JSON.parse(bodyText); }
@@ -1286,7 +1289,7 @@ function refreshPositions(){
   p.innerHTML = positions.length
     ? `<b>${positions.length}</b> insertion point${positions.length === 1 ? "" : "s"}: ` +
       positions.map(x => esc(JSON.stringify(x.value))).join(", ")
-    : `no insertion points — wrap a value in ${MARK}…${MARK}`;
+    : `no insertion points. Wrap a value in ${MARK}…${MARK}`;
 }
 
 function seedIntruder(ex){
@@ -1383,13 +1386,13 @@ async function startAttack(){
 
 function rpcSummary(r){
   const resp = r && r.response;
-  if(!resp || typeof resp !== "object") return "—";
+  if(!resp || typeof resp !== "object") return "-";
   if(resp.error) return errName(resp.error.code ?? "?");
   if(resp.result){
     // A tool that reports failure in-band still returns result.isError.
     return resp.result.isError ? "isError" : "ok";
   }
-  return "—";
+  return "-";
 }
 
 function addResult(job, r, grep){
@@ -1421,7 +1424,7 @@ function addResult(job, r, grep){
     [...$("#inttable").querySelectorAll("tbody tr")].forEach(x => x.classList.remove("sel"));
     tr.classList.add("sel");
     exchangePanel($("#int-detail"), row.ex, {
-      actions: [["→ repeater", ex => { newSlot(ex); showView("repeater"); }]],
+      actions: [["to repeater", ex => { newSlot(ex); showView("repeater"); }]],
     });
   };
   $("#inttable").querySelector("tbody").appendChild(tr);
@@ -1436,7 +1439,7 @@ function download(name, text){
 }
 
 /* ===================================================================== *
- * stream — watching a channel while it is open
+ * stream: watching a channel while it is open
  * ===================================================================== */
 /*
  * The proxy reports a live request as NDJSON: one JSON object per line, so a
@@ -1494,7 +1497,7 @@ function streamRequest(){
 
   if(mode === "call"){
     const name = $("#st-tool").value;
-    if(!name) throw new Error("No tool selected — enumerate the server first.");
+    if(!name) throw new Error("No tool selected. Enumerate the server first.");
     let args;
     try{ args = JSON.parse($("#st-args").value || "{}"); }
     catch(e){ throw new Error("arguments is not valid JSON: " + e.message); }
@@ -1618,10 +1621,10 @@ function frameSummary(ev, isComment){
   if(ev.method === "notifications/progress"){
     const q = p.params || {};
     const of = q.total !== undefined ? ` / ${q.total}` : "";
-    return `progress ${q.progress}${of}${q.message ? " — " + q.message : ""}`;
+    return `progress ${q.progress}${of}${q.message ? ": " + q.message : ""}`;
   }
   if(ev.method) return ev.method;
-  if(p.error) return `error ${errName(p.error.code)} — ${p.error.message || ""}`;
+  if(p.error) return `error ${errName(p.error.code)}: ${p.error.message || ""}`;
   if(p.result) return "result";
   return "(no method)";
 }
@@ -1681,12 +1684,12 @@ function fillStreamTools(){
   const prev = sel.value;
   sel.innerHTML = "";
   for(const t of catalog.tools) sel.appendChild(opt(t.name, t.name));
-  if(!catalog.tools.length) sel.appendChild(opt("", "— enumerate first —"));
+  if(!catalog.tools.length) sel.appendChild(opt("", "enumerate first"));
   if(catalog.tools.some(t => t.name === prev)) sel.value = prev;
 }
 
 /* ===================================================================== *
- * auth — reconnaissance first, credentials second
+ * auth: discovery first, credentials afterwards
  * ===================================================================== */
 /*
  * The token lives in this closure and nowhere else: not in localStorage, not
@@ -1725,15 +1728,15 @@ async function discoverAuth(){
   try{
     const found = await post("/api/auth/discover", authTarget());
     auth.discovery = found;
-    for(const e of (found.exchanges || [])) record(e, `${e.method || "GET"} · auth`);
+    for(const e of (found.exchanges || [])) record(e, `${e.method || "GET"} (auth)`);
 
     const as = primaryAS();
     if(as){
       auth.issuer = as.issuer;
       auth.issAdvertised = !!(as.metadata || {}).authorization_response_iss_parameter_supported;
     }
-    // Seed the scope box from the challenge, then the metadata — least
-    // privilege first, exactly the order the spec asks for.
+    // Seed the scope box from the challenge, then from the metadata. Least
+    // privilege first, which is the order the spec asks for.
     const bearer = (found.challenges || []).find(c => c.scheme.toLowerCase() === "bearer");
     const scope = (bearer && bearer.params.scope)
       || ((found.protected_resource_metadata || {}).scopes_supported || []).join(" ");
@@ -1744,7 +1747,7 @@ async function discoverAuth(){
     authOut(renderChain(found) + renderFindings(found.findings));
   }finally{
     b.disabled = false;
-    b.textContent = "Map the auth chain ▸";
+    b.textContent = "Map the auth chain";
   }
 }
 
@@ -1775,7 +1778,7 @@ function renderChain(d){
       ["resource_documentation", prm.resource_documentation],
     ]);
   }else{
-    html += `<p class="hint" style="margin:0">nothing served — RFC 9728 is mandatory for MCP servers</p>`;
+    html += `<p class="hint" style="margin:0">nothing served. RFC 9728 is mandatory for MCP servers</p>`;
   }
   html += `</div>`;
 
@@ -1818,20 +1821,20 @@ function renderFindings(findings){
 async function registerClient(){
   const as = primaryAS();
   const endpoint = as && as.metadata && as.metadata.registration_endpoint;
-  if(!endpoint){ alert("No registration_endpoint — map the auth chain first."); return; }
+  if(!endpoint){ alert("No registration_endpoint. Map the auth chain first."); return; }
   const env = await post("/api/auth/register", {
     registration_endpoint: endpoint,
     redirect_uris: [redirectUri()],
     scope: $("#au-scope").value,
     verify: $("#verify").checked,
   });
-  record(env, "POST /register · auth");
+  record(env, "POST /register (auth)");
   const body = env.response || {};
   if(body.client_id){
     $("#au-client").value = body.client_id;
     authState(`registered as ${body.client_id}`);
   }else{
-    authState(`registration failed — HTTP ${env.status}`);
+    authState(`registration failed, HTTP ${env.status}`);
     alert("Registration failed: " + JSON.stringify(body).slice(0, 300));
   }
 }
@@ -1874,11 +1877,11 @@ window.addEventListener("message", async ev => {
   if(!d || d.source !== "divebell-oauth") return;
 
   if(d.error){
-    authState(`authorization refused — ${d.error}`);
+    authState(`authorization refused: ${d.error}`);
     return;
   }
   if(!auth.pkce || d.state !== auth.pkce.state){
-    authState("state mismatch — the response does not belong to this flow");
+    authState("state mismatch. The response does not belong to this flow");
     alert("state did not match. The authorization response was discarded.");
     return;
   }
@@ -1898,11 +1901,11 @@ window.addEventListener("message", async ev => {
     iss_advertised: auth.issAdvertised,
     verify: $("#verify").checked,
   });
-  record(env, "POST /token · auth");
+  record(env, "POST /token (auth)");
 
   const check = env.iss_check || {};
   if(!check.ok){
-    authState("iss validation failed — token discarded");
+    authState("iss validation failed, token discarded");
     authOut(renderFindings([{
       level: "high", title: "RFC 9207 issuer validation failed",
       detail: check.reason + ". The authorization code was not redeemed for use.",
@@ -1942,14 +1945,14 @@ async function runAuthChecks(){
       ...authTarget(), token, foreign_token: foreign,
       allow_query_token: $("#au-query").checked,
     });
-    for(const r of out.results) record(r.exchange, `${r.check} · check`);
+    for(const r of out.results) record(r.exchange, `${r.check} (check)`);
     const failed = out.results.filter(r => !r.pass).length;
     $("#authn").textContent = (out.findings || []).length || "0";
     authState(`${out.results.length} checks · ${failed} failed`);
     authOut(renderChecks(out.results) + renderFindings(out.findings));
   }finally{
     b.disabled = false;
-    b.textContent = "Run checks ▸";
+    b.textContent = "Run checks";
   }
 }
 
@@ -1973,7 +1976,7 @@ function redactHeaders(headers){
 }
 
 /* ===================================================================== *
- * scan — enumerate, then say what is wrong with what came back
+ * scan: enumerate, then report what is wrong with what came back
  * ===================================================================== */
 let scan = {result: null, evidence: []};
 
@@ -1997,10 +2000,9 @@ async function runScan(){
 
     scan.result = out;
     // Every exchange the scan made lands in History, and each finding keeps a
-    // handle on the ones that produced it — a finding you cannot open is a
-    // claim, not evidence.
+    // handle on the ones that produced it, so you can open the evidence.
     scan.evidence = (out.exchanges || []).map(
-      e => record(e, `${e.method || e.step || "probe"} · scan`).id);
+      e => record(e, `${e.method || e.step || "probe"} (scan)`).id);
     if(out.detection) rememberEra(c.url, out.detection);
 
     const n = (out.findings || []).length;
@@ -2012,7 +2014,7 @@ async function runScan(){
     $("#sc-coverage").innerHTML = renderCoverage(out.checks);
   }finally{
     b.disabled = false;
-    b.textContent = "Scan this target ▸";
+    b.textContent = "Scan this target";
   }
 }
 
@@ -2028,7 +2030,7 @@ function renderCoverage(list){
   return `<p class="group-title">Coverage</p><div class="cov">` + list.map(k => {
     const ran = k.status.startsWith("ran");
     return `<div><span class="${ran ? "ran" : "skip"}">${ran ? "▪" : "▫"}</span>
-      <b>${esc(k.id)}</b> — ${esc(k.status)}</div>`;
+      <b>${esc(k.id)}</b> ${esc(k.status)}</div>`;
   }).join("") + `</div>`;
 }
 
@@ -2043,7 +2045,7 @@ function renderScanFindings(findings){
       <p>${esc(f.detail)}</p>
       ${f.spec ? `<div class="spec">${esc(f.spec)}</div>` : ""}
       ${(f.evidence || []).length
-        ? `<div class="ev"><button class="small" data-finding="${i}">open the ${f.evidence.length} request${f.evidence.length === 1 ? "" : "s"} behind this ▸</button></div>`
+        ? `<div class="ev"><button class="small" data-finding="${i}">open the ${f.evidence.length} request${f.evidence.length === 1 ? "" : "s"} behind this</button></div>`
         : ""}
     </div>`).join("");
 }
@@ -2053,7 +2055,7 @@ function scanMarkdown(){
   const r = scan.result;
   if(!r) return "";
   const lines = [
-    `# Divebell scan — ${r.url}`, "",
+    `# Divebell scan of ${r.url}`, "",
     `- era: \`${r.era}\` at \`${r.protocol}\``,
     `- requests made: ${(r.exchanges || []).length}`,
     `- findings: ${r.counts.high} high, ${r.counts.medium} medium, ` +
@@ -2064,13 +2066,13 @@ function scanMarkdown(){
     if(!group.length) continue;
     lines.push(`## ${level}`, "");
     for(const f of group){
-      lines.push(`### ${f.title}${f.subject ? ` — \`${f.subject}\`` : ""}`, "",
+      lines.push(`### ${f.title}${f.subject ? ` (\`${f.subject}\`)` : ""}`, "",
                  f.detail, "");
       if(f.spec) lines.push(`> ${f.spec}`, "");
     }
   }
   lines.push("## Coverage", "");
-  for(const k of r.checks || []) lines.push(`- \`${k.id}\` — ${k.status}`);
+  for(const k of r.checks || []) lines.push(`- \`${k.id}\`: ${k.status}`);
   return lines.join("\n");
 }
 
@@ -2262,7 +2264,7 @@ $("#int-automark").onclick = () => {
 $$("[data-preset]").forEach(b => {
   b.onclick = () => {
     const vals = PRESETS[b.dataset.preset]();
-    if(!vals.length){ alert("Nothing to use — enumerate the server first."); return; }
+    if(!vals.length){ alert("Nothing to use. Enumerate the server first."); return; }
     $("#int-payloads").value = vals.join("\n");
   };
 });

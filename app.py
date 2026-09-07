@@ -1,23 +1,23 @@
 """
-Divebell — a JSON-RPC / MCP probing console.
+Divebell: a console for probing JSON-RPC and MCP servers.
 
 Lower it into an unknown endpoint and read what surfaces.
 
 Divebell originates every request it makes; it is not an intercepting proxy
 and does not stand in the path of another client's traffic. The browser never
-talks to the target directly — this Flask app forwards on Divebell's behalf,
-which:
-  * sidesteps CORS entirely (the whole point of a server-side proxy),
+talks to the target directly. This Flask app forwards on Divebell's behalf,
+which lets it:
+  * sidestep CORS, which is why the proxy exists at all,
   * negotiates both `application/json` and `text/event-stream` responses,
   * parses SSE-framed JSON-RPC replies back into plain objects, reading
     long-lived streams under a wall-clock and byte budget so a listening
     stream returns what it has instead of hanging,
-  * speaks either protocol era — the `initialize` handshake of 2024-11-05
-    through 2025-11-25, or the stateless per-request metadata of 2026-07-28 —
-    and can work out on its own which one a target answers to,
-  * records the full wire exchange — the exact request line, headers and body
-    that went out, the exact status, headers and body that came back — so the
-    operator can see what was actually sent, not a summary of it.
+  * speak either protocol era, the `initialize` handshake of 2024-11-05
+    through 2025-11-25 or the stateless per-request metadata of 2026-07-28,
+    and work out on its own which one a target answers to,
+  * record the full wire exchange: the exact request line, headers and body
+    that went out, and the exact status, headers and body that came back, so
+    the operator can see what was sent rather than a summary of it.
 
 Endpoints:
   POST /api/detect  run the era-detection ladder against a target
@@ -127,9 +127,9 @@ def header_value(value: Any) -> str:
     """
     Encode a value for an `Mcp-Name` / `Mcp-Param-*` header.
 
-    Plain ASCII travels as-is; anything else — non-ASCII, control characters,
-    padding whitespace, or a literal that would be mistaken for the sentinel —
-    goes base64 inside `=?base64?…?=`.
+    Plain ASCII travels as-is. Anything else goes base64 inside
+    `=?base64?…?=`: non-ASCII, control characters, padding whitespace, or a
+    literal that would be mistaken for the sentinel itself.
     """
     text = "true" if value is True else "false" if value is False else str(value)
     looks_like_sentinel = text.startswith(B64_OPEN) and text.endswith(B64_CLOSE)
@@ -144,9 +144,9 @@ class SSEParser:
 
     The same parser serves both paths: fed a whole body it yields every frame
     at once, fed socket chunks it yields each frame the moment its terminating
-    blank line arrives. Comment lines are surfaced rather than dropped — on a
-    long-lived stream they are the keep-alive, and seeing them is how you tell
-    a live-but-quiet channel from a dead one.
+    blank line arrives. Comment lines are surfaced rather than dropped. On a
+    long-lived stream they are the keep-alive, and seeing them is the only way
+    to tell a quiet channel from a dead one.
     """
 
     def __init__(self) -> None:
@@ -224,7 +224,7 @@ def decode_payload(text: str, ctype: str) -> Any:
     """
     Pick the JSON-RPC payload out of a response body, whether it arrived as
     plain JSON or an SSE stream. For SSE the answer is the last frame that
-    looks like a response — a server may emit progress notifications first, and
+    looks like a response. A server may emit progress notifications first, and
     those are kept separately rather than thrown away.
     """
     if "text/event-stream" not in ctype:
@@ -248,7 +248,7 @@ def read_body(resp: requests.Response, stream_seconds: int) -> tuple[str, int, b
     Drain a response under a time and size budget.
 
     A handshake-era server's GET stream stays open indefinitely by design, so
-    reading it to completion is not an option — we take what arrives inside the
+    reading it to completion is not an option. We take what arrives inside the
     budget and say so. Returns (text, byte count, truncated).
     """
     chunks: list[bytes] = []
@@ -270,7 +270,7 @@ def read_body(resp: requests.Response, stream_seconds: int) -> tuple[str, int, b
 
     raw = b"".join(chunks)
     # `apparent_encoding` would re-read resp.content, which no longer exists
-    # once the body has been streamed — fall straight back to UTF-8 instead.
+    # once the body has been streamed. Fall straight back to UTF-8 instead.
     try:
         text = raw.decode(resp.encoding or "utf-8", "replace")
     except LookupError:
@@ -332,10 +332,10 @@ def exchange(
     One HTTP request to the target, with both halves of the conversation
     recorded.
 
-    `wire` is the whole point: it holds exactly what crossed the socket in each
-    direction, so nothing the proxy does is hidden from the operator. The rest
-    of the envelope is convenience laid on top of it. A transport failure still
-    returns the request half — you want to see what was attempted.
+    `wire` holds exactly what crossed the socket in each direction, so nothing
+    the proxy does is hidden from the operator. The rest of the envelope is
+    convenience laid on top of it. A transport failure still
+    returns the request half, because you want to see what was attempted.
 
     The body goes out verbatim. Malformed JSON is a legitimate thing to send.
     Operator-supplied headers win over every default, including the protocol
@@ -377,8 +377,8 @@ def exchange(
     started = time.perf_counter()
     try:
         # Do not follow redirects. A console that quietly chases a
-        # 302 hides the hop — and the hop is often the interesting part, whether
-        # it is an http→https upgrade, a path rewrite, or an OAuth callback.
+        # 302 hides the hop, and the hop is often the interesting part: an
+        # http to https upgrade, a path rewrite, or an OAuth callback.
         resp = session.send(prep, verify=verify, timeout=timeout, stream=True,
                             allow_redirects=False)
     except requests.exceptions.SSLError as exc:
@@ -438,7 +438,7 @@ def _err(wire_request: dict, message: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# dialects — the one place the two protocol eras differ
+# dialects: the one place the two protocol eras differ
 # --------------------------------------------------------------------------- #
 KEEP = object()          # "use the dialect's version", distinct from "send none"
 
@@ -529,7 +529,7 @@ class ModernDialect(Dialect):
 
     def enumerate_plan(self):
         # `server/discover` is mandatory here and hands back capabilities and
-        # identity in one call — it stands in for the whole handshake.
+        # identity in one call, so it stands in for the whole handshake.
         return (("server/discover", None, None),) + super().enumerate_plan()
 
 
@@ -632,7 +632,7 @@ def detect_era(
     specification lays down for dual-era clients.
 
     Try a modern request first. A recognised modern error (-32020/-32021/-32022)
-    proves the server is modern even though this particular request failed — so
+    proves the server is modern even though this particular request failed, so
     correct and retry rather than falling back. Anything else means drop to the
     `initialize` handshake, and failing that, to the deprecated HTTP+SSE
     transport, which announces itself with an `endpoint` event on GET.
@@ -680,7 +680,8 @@ def detect_era(
         return _verdict("modern", version, notes, trail, None)
 
     if code == ERR_METHOD_NOT_FOUND:
-        notes.append("server/discover is not implemented — mandatory since 2026-07-28")
+        notes.append("server/discover is not implemented, though it is mandatory "
+                     "from 2026-07-28")
     elif err:
         notes.append(f"server/discover failed with {code}")
     elif env.get("error"):
@@ -763,7 +764,8 @@ def paginate(conv: Conversation, method: str, key: str) -> dict[str, Any]:
     Run a `*/list` method to exhaustion, following `nextCursor`.
 
     Every MCP listing is paginated, so reading only the first page silently
-    under-reports the server — the one thing an enumeration tool must not do.
+    under-reports the server, which is the one thing an enumeration tool must
+    not do.
     Returns one envelope whose result[key] is every page concatenated, plus the
     per-page envelopes so each round trip is still inspectable on its own.
     """
@@ -913,9 +915,9 @@ def parse_www_authenticate(value: str) -> list[dict[str, Any]]:
     """
     Split a `WWW-Authenticate` header into its challenges.
 
-    The grammar is genuinely ambiguous — commas separate both challenges and
-    parameters — so the parser anchors on the one reliable distinction: a
-    scheme is a bare token that is *not* followed by `=`.
+    The grammar is ambiguous, because commas separate both challenges and
+    parameters. The parser anchors on the one reliable distinction: a scheme is
+    a bare token that is not followed by `=`.
     """
     challenges: list[dict[str, Any]] = []
     text = value or ""
@@ -1186,7 +1188,7 @@ def stream_call(
     Run one request and emit its response as it arrives, a line of NDJSON per
     event: `open`, then a `frame` or `comment` for each SSE event, then `close`.
 
-    A plain JSON response is not a failure here — it emits a single frame and
+    A plain JSON response is not a failure here. It emits a single frame and
     closes, so the caller can point this at any request without knowing in
     advance whether the server will stream.
 
@@ -1195,8 +1197,8 @@ def stream_call(
     the socket goes with it.
     """
     if not LIVE_GATE.acquire(blocking=False):
-        yield ndjson("error", message=f"all {LIVE_SLOTS} stream slots are busy — "
-                                      f"stop one before opening another")
+        yield ndjson("error", message=f"all {LIVE_SLOTS} stream slots are busy. "
+                                      f"Stop one before opening another.")
         return
 
     session = requests.Session()
@@ -1262,9 +1264,9 @@ def stream_call(
         try:
             # Read a line at a time. `iter_content` with any chunk size waits
             # for that many bytes (or EOF) before returning, which would hold
-            # every frame until the stream closed — the exact failure this view
-            # exists to avoid. SSE is line-oriented, so lines are the unit that
-            # actually arrives.
+            # every frame until the stream closed, which is the failure this
+            # view exists to avoid. SSE is line-oriented, so a line is the unit
+            # that actually arrives.
             for chunk in iter_raw_lines(resp):
                 if chunk:
                     total += len(chunk)
@@ -1366,8 +1368,8 @@ def form_post(
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
     """
-    POST an `application/x-www-form-urlencoded` body — token and registration
-    endpoints, which are ordinary OAuth rather than JSON-RPC.
+    POST an `application/x-www-form-urlencoded` body. Token and registration
+    endpoints are ordinary OAuth rather than JSON-RPC.
     """
     body = urlencode({k: v for k, v in form.items() if v is not None})
     merged = {"Content-Type": "application/x-www-form-urlencoded",
@@ -1382,7 +1384,7 @@ def validate_iss(returned: str | None, expected: str | None, advertised: bool) -
     """
     RFC 9207 §2.4, as the MCP specification tabulates it. A present `iss` is
     always compared; an absent one is only fatal when the server said it would
-    send one. Comparison is byte-for-byte — no normalisation.
+    send one. Comparison is byte for byte, with no normalisation.
     """
     if returned is not None:
         if expected is None:
@@ -1511,7 +1513,7 @@ def run_auth_checks(
 
 
 # --------------------------------------------------------------------------- #
-# active checks — the ones that need a request to answer
+# active checks: the ones that need a request to answer
 # --------------------------------------------------------------------------- #
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal",
                "0.0.0.0", "[::1]"}
@@ -1578,8 +1580,8 @@ def check_versions(session, url, headers, dialect, *, verify, timeout):
                 + ". A server that does not reject a revision it cannot speak leaves "
                   "the client guessing what it is actually talking to."))
 
-    # Actually omit the header rather than defaulting it — the point is whether
-    # the server notices its absence.
+    # Omit the header rather than defaulting it. The point is whether the
+    # server notices its absence.
     env = Conversation(session, url, dialect, headers,
                        verify=verify, timeout=timeout).call(method, params,
                                                             protocol=None)
@@ -1647,7 +1649,7 @@ def check_session(session, url, headers, dialect, enumeration, *, verify, timeou
             "medium", "A fabricated session id is accepted",
             f"`{forged}` was never issued by this server, and `tools/list` answered "
             f"anyway (HTTP {env.get('status')}). Either sessions are not validated, or "
-            f"they carry no authority — worth knowing which."))
+            f"they carry no authority. Worth knowing which."))
     return findings, trail
 
 
@@ -1760,7 +1762,7 @@ def run_scan(
                 continue
             if applies != "both" and applies != dialect.era:
                 ran.append({"id": cid, "title": title,
-                            "status": f"skipped — {applies}-era only"})
+                            "status": f"skipped, {applies}-era only"})
                 continue
             found, trail = runners[cid]()
             base = len(exchanges)
@@ -1770,10 +1772,10 @@ def run_scan(
                 f["evidence"] = list(range(base, base + len(trail)))
             findings.extend(found)
             ran.append({"id": cid, "title": title,
-                        "status": f"ran — {len(found)} finding(s)"})
+                        "status": f"ran, {len(found)} finding(s)"})
     else:
         for cid, title, _applies in ACTIVE_CHECKS:
-            ran.append({"id": cid, "title": title, "status": "skipped — passive only"})
+            ran.append({"id": cid, "title": title, "status": "skipped, passive only"})
 
     order = {"high": 0, "medium": 1, "low": 2, "info": 3}
     findings.sort(key=lambda f: (order.get(f["level"], 9), f.get("id", "")))
@@ -1866,10 +1868,10 @@ def api_replay():
     Send a request verbatim. Body: {url, http_method, headers, body, ...}.
 
     This is the repeater / intruder path, and the only way to reach anything
-    other than POST. Whatever is in `body` goes out untouched — malformed JSON
-    included, because how a target reacts to a broken frame is exactly the sort
-    of thing you point a probe at. No dialect is applied here: verbatim means
-    verbatim, so nothing is silently decorated on the way out.
+    other than POST. Whatever is in `body` goes out untouched, malformed JSON
+    included, because how a target reacts to a broken frame is the sort of
+    thing you point a probe at. No dialect is applied here, so nothing is
+    decorated on the way out.
     """
     data = request.get_json(force=True, silent=True) or {}
     url = (data.get("url") or "").strip()
@@ -1964,7 +1966,7 @@ def api_auth_pkce():
 
 @app.route("/api/auth/register", methods=["POST"])
 def api_auth_register():
-    """Dynamic Client Registration (RFC 7591) — deprecated, still widespread."""
+    """Dynamic Client Registration (RFC 7591). Deprecated, still widespread."""
     data = request.get_json(force=True, silent=True) or {}
     endpoint = (data.get("registration_endpoint") or "").strip()
     if not endpoint:
@@ -2096,8 +2098,8 @@ def api_stream():
     """
     Open a request and report it live, one NDJSON event per line.
 
-    Give it `method` (+ `params`) and it is built by the active dialect —
-    that is how `subscriptions/listen` is opened. Give it `body` and
+    Give it `method` and `params` and the active dialect builds the message,
+    which is how `subscriptions/listen` is opened. Give it `body` and
     `http_method` instead and it goes out verbatim, which is how the
     handshake-era GET stream is reached.
     """

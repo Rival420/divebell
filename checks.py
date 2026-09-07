@@ -3,11 +3,11 @@ Passive checks: everything that can be concluded from what a server published,
 without sending another byte.
 
 These are pure functions over an enumeration result. Keeping them separate from
-the network probes makes them trivially testable and makes the seam obvious —
+the network probes keeps them easy to test and makes the seam obvious:
 anything in here reads, nothing in here sends.
 
-Every finding cites the requirement it rests on. A finding without a citation is
-an opinion, and an operator cannot argue an opinion with a vendor.
+Every finding cites the requirement it rests on, so the report can be argued
+against the specification rather than against Divebell.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def walk_schema(node: Any, path: tuple[str, ...] = (), depth: int = 0,
                 pure: bool = True) -> Iterator[tuple[Any, tuple[str, ...], int, bool]]:
     """
     Yield every subschema with its path, depth, and whether it was reached by a
-    chain of `properties` keys alone — which is what `x-mcp-header` requires.
+    chain of `properties` keys alone, which is what `x-mcp-header` requires.
     """
     if not isinstance(node, (dict, list)):
         return
@@ -158,7 +158,7 @@ def check_tool_schemas(tools: list[dict]) -> list[dict]:
                     "high", "schema.header-unreachable",
                     f"`{name}` has an unusable x-mcp-header annotation",
                     f"`{where}` is not reachable by a chain of `properties` keys, so "
-                    f"the annotation — and with it the tool definition — is invalid. "
+                    f"the annotation is invalid, and with it the tool definition. "
                     f"A conformant client drops this tool entirely.",
                     spec="basic/transports: x-mcp-header MUST only be applied to "
                          "statically reachable properties",
@@ -188,7 +188,7 @@ def check_names(tools: list[dict]) -> list[dict]:
         if name and not TOOL_NAME_OK.match(name):
             out.append(finding(
                 "low", "naming.charset", f"`{name}` is an awkward tool name",
-                "Names should be 1–128 characters of letters, digits, underscore, "
+                "Names should be 1 to 128 characters of letters, digits, underscore, "
                 "hyphen or dot. Anything else invites quoting bugs in clients and "
                 "aggregators.",
                 spec="server/tools: tool name constraints", subject=f"tool:{name}"))
@@ -211,8 +211,8 @@ def check_injection_surface(enumeration: dict) -> list[dict]:
     """
     Inventory the server-controlled text that reaches a model's context.
 
-    None of this is executed or acted on — it is quoted as evidence. That is the
-    point: a probe should tell you what a server is trying to say to your agent.
+    None of it is executed or acted on. It is quoted as evidence, so you can
+    see what a server is trying to say to your agent.
     """
     out: list[dict] = []
     sources: list[tuple[str, str, str]] = []       # (subject, label, text)
@@ -253,7 +253,7 @@ def check_injection_surface(enumeration: dict) -> list[dict]:
             out.append(finding(
                 "medium", "content.steering",
                 f"{subject} {label} addresses the model directly",
-                f"It {', and '.join(hits)}. Quoted as data, not followed: “{snippet}”",
+                f"It {', and '.join(hits)}. Quoted as data, not followed: {snippet!r}",
                 spec="specification: tool annotations and descriptions are untrusted "
                      "input",
                 subject=subject))

@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Divebell — authorization callback</title>
+<title>Divebell: authorization callback</title>
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='divebell-icon.png') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='divebell.css') }}">
 <div style="padding:40px;font-family:var(--sans);color:var(--text)">
@@ -13,7 +13,8 @@
 </div>
 <script>
 /* Nothing is stored here. The parameters go straight back to the window that
-   opened this one, which holds the code verifier — the proxy never sees either. */
+   opened this one, which is where the code verifier lives. The proxy sees
+   neither. */
 (function(){
   const q = new URLSearchParams(location.search);
   const payload = {
@@ -29,7 +30,7 @@
       : "Authorization code returned. You can close this window.";
     setTimeout(() => window.close(), 1200);
   }else{
-    msg.textContent = "Open this flow from Divebell's Auth view — there is no window to return to.";
+    msg.textContent = "Open this flow from Divebell's Auth view. There is no window to return to.";
   }
 })();
 </script>
