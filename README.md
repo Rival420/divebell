@@ -46,8 +46,7 @@ docker compose up --build
 
 Open **http://localhost:5001**.
 
-> **Port 5001, not 5000** — macOS binds 5000 to the AirPlay Receiver. Change the
-> host side of `ports:` in `compose.yaml` if you prefer another.
+> **Port 5001, not 5000** 
 
 > **Targets on your own machine** — Divebell runs *inside* a container, so
 > `localhost` means the container. A server on your host is
