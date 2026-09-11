@@ -1403,6 +1403,22 @@ def validate_iss(returned: str | None, expected: str | None, advertised: bool) -
 AUTH_CHECKS = """Checks run against the target with the token you supply."""
 
 
+def credential_header(scheme: str, header_name: str, value: str) -> tuple[str, str]:
+    """
+    Turn a credential into the header that carries it.
+
+    Not every MCP server speaks OAuth. Plenty take a static API key in a header
+    of their own choosing, or a token under an Authorization scheme other than
+    Bearer, and the checks below have to exercise whichever one the operator
+    actually uses.
+    """
+    if scheme == "header":
+        return (header_name or "X-Api-Key"), value
+    if scheme == "raw":
+        return "Authorization", value
+    return "Authorization", f"Bearer {value}"
+
+
 def run_auth_checks(
     session: requests.Session,
     url: str,
@@ -1414,6 +1430,8 @@ def run_auth_checks(
     protocol: str | None,
     verify: bool,
     timeout: int,
+    scheme: str = "bearer",
+    header_name: str = "X-Api-Key",
     allow_query_token: bool = False,
 ) -> dict[str, Any]:
     """
@@ -1449,26 +1467,29 @@ def run_auth_checks(
             "exchange": env,
         }
 
+    def carrying(value: str) -> dict[str, str]:
+        name, header = credential_header(scheme, header_name, value)
+        return {**base_headers, name: header}
+
     results = [attempt("no credential at all", dict(base_headers))]
 
     if token:
-        results.append(attempt("the token you supplied",
-                               {**base_headers, "Authorization": f"Bearer {token}"},
+        results.append(attempt("the credential you supplied", carrying(token),
                                expect="accept"))
-        results.append(attempt("a token with its signature mangled",
-                               {**base_headers, "Authorization": f"Bearer {token}x"}))
-        results.append(attempt("a bare garbage token",
-                               {**base_headers, "Authorization": "Bearer not-a-token"}))
+        results.append(attempt("the same credential with a character appended",
+                               carrying(token + "x")))
+        results.append(attempt("a credential that was never issued",
+                               carrying("divebell-not-a-real-credential")))
         if allow_query_token:
             sep = "&" if urlsplit(url).query else "?"
+            param = "access_token" if scheme == "bearer" else "api_key"
             results.append(attempt(
-                "token in the query string (RFC 6750 forbids it)",
-                dict(base_headers), target=f"{url}{sep}access_token={quote(token)}"))
+                f"the credential in the query string as `{param}`",
+                dict(base_headers), target=f"{url}{sep}{param}={quote(token)}"))
 
     if foreign_token:
-        results.append(attempt("a token minted for a different audience",
-                               {**base_headers,
-                                "Authorization": f"Bearer {foreign_token}"}))
+        results.append(attempt("a credential issued for a different server",
+                               carrying(foreign_token)))
 
     findings: list[dict[str, str]] = []
     by_name = {r["check"]: r for r in results}
@@ -1480,34 +1501,40 @@ def run_auth_checks(
             f"An unauthenticated request returned HTTP {unauth['status']}. If this "
             f"server is meant to be protected, it is not."))
 
-    foreign = by_name.get("a token minted for a different audience")
+    foreign = by_name.get("a credential issued for a different server")
     if foreign and foreign["accepted"]:
         findings.append(_finding(
-            "high", "A token for another audience was accepted",
-            "Servers MUST validate that a token was issued for them. Accepting "
-            "somebody else's is the confused-deputy failure the resource indicator "
-            "requirement exists to prevent."))
+            "high", "A credential for another server was accepted",
+            "Servers MUST validate that a credential was issued for them. Accepting "
+            "somebody else's is the confused-deputy failure that the resource "
+            "indicator requirement exists to prevent."))
 
-    for name in ("a token with its signature mangled", "a bare garbage token"):
+    for name in ("the same credential with a character appended",
+                 "a credential that was never issued"):
         bad = by_name.get(name)
         if bad and bad["accepted"]:
             findings.append(_finding(
                 "high", f"Accepted {name}",
-                f"HTTP {bad['status']} suggests the token is not being validated."))
+                f"HTTP {bad['status']} suggests the credential is not being "
+                f"validated at all."))
 
-    query = by_name.get("token in the query string (RFC 6750 forbids it)")
+    query = next((r for k, r in by_name.items()
+                  if k.startswith("the credential in the query string")), None)
     if query and query["accepted"]:
         findings.append(_finding(
             "high", "Credentials accepted in the query string",
-            "RFC 6750 forbids it: query strings land in access logs, proxies and "
-            "browser history."))
+            "RFC 6750 forbids it for bearer tokens, and the reasoning holds for any "
+            "secret: query strings land in access logs, proxies and browser "
+            "history."))
 
-    good = by_name.get("the token you supplied")
+    good = by_name.get("the credential you supplied")
     if good and not good["accepted"]:
         findings.append(_finding(
-            "info", "The token you supplied was not accepted",
-            f"HTTP {good['status']}. The remaining checks still say what the server "
-            f"does with bad credentials, but there is no positive baseline."))
+            "info", "The credential you supplied was not accepted",
+            f"HTTP {good['status']}. The remaining checks still show what the server "
+            f"does with bad credentials, but there is no working baseline to "
+            f"compare them against. Check the scheme: a server wanting "
+            f"`X-Api-Key` will refuse the same value sent as `Bearer`."))
 
     return {"results": results, "findings": findings}
 
@@ -1653,11 +1680,16 @@ def check_session(session, url, headers, dialect, enumeration, *, verify, timeou
     return findings, trail
 
 
-def check_unauthenticated(session, url, headers, dialect, *, verify, timeout):
+def check_unauthenticated(session, url, headers, dialect, *, verify, timeout,
+                          credential_headers=()):
     """What still answers when the credential is taken away?"""
     findings, trail = [], []
+    # Anything that could be carrying the credential comes off, including a
+    # header name Divebell has never seen before.
+    known = {"authorization", "cookie", "x-api-key", "api-key", "x-auth-token",
+             "proxy-authorization"}
     stripped = {k: v for k, v in headers.items()
-                if k.lower() not in ("authorization", "cookie", "x-api-key")}
+                if k.lower() not in known | {n.lower() for n in credential_headers}}
     if stripped == headers:
         return findings, trail                       # nothing was being sent anyway
 
@@ -1708,6 +1740,7 @@ def run_scan(
     active: bool,
     verify: bool,
     timeout: int,
+    credential_headers: Iterable[str] = (),
 ) -> dict[str, Any]:
     """
     Enumerate a target, then reason about what came back and probe what could
@@ -1739,6 +1772,7 @@ def run_scan(
         f.setdefault("check", "passive")
 
     if active:
+        cred_headers = tuple(credential_headers)
         session_headers = dict(headers)
         if dialect.carries_session and enumeration.get("session_id"):
             session_headers["Mcp-Session-Id"] = enumeration["session_id"]
@@ -1754,7 +1788,8 @@ def run_scan(
                                              verify=verify, timeout=timeout),
             "unauth":  lambda: check_unauthenticated(session, url, session_headers,
                                                      dialect, verify=verify,
-                                                     timeout=timeout),
+                                                     timeout=timeout,
+                                                     credential_headers=cred_headers),
         }
         for cid, title, applies in ACTIVE_CHECKS:
             if selected is not None and cid not in selected:
@@ -2059,6 +2094,8 @@ def api_auth_checks():
             protocol=protocol,
             verify=bool(data.get("verify", True)),
             timeout=clamp(data.get("timeout"), 1, MAX_TIMEOUT, DEFAULT_TIMEOUT),
+            scheme=(data.get("scheme") or "bearer").strip().lower(),
+            header_name=(data.get("header_name") or "X-Api-Key").strip(),
             allow_query_token=bool(data.get("allow_query_token")),
         )
     return jsonify(out)
@@ -2089,6 +2126,7 @@ def api_scan():
             active=bool(data.get("active", True)),
             verify=bool(data.get("verify", True)),
             timeout=clamp(data.get("timeout"), 1, MAX_TIMEOUT, DEFAULT_TIMEOUT),
+            credential_headers=[str(h) for h in (data.get("credential_headers") or [])],
         )
     return jsonify(out)
 

@@ -396,31 +396,49 @@
           </div>
 
           <div>
-            <p class="group-title">3. Authorize</p>
-            <button id="au-authorize" class="descend" style="width:100%">Start PKCE flow</button>
-            <p class="hint">Opens the authorization server in a window. You approve
-              there, and Divebell never sees your password. The code verifier
-              stays in this tab, and the proxy keeps no copy of it.</p>
-            <div class="field" style="margin-top:12px">
-              <label>access token
+            <p class="group-title">3. Credential</p>
+            <div class="field">
+              <label for="au-scheme">how to send it</label>
+              <select id="au-scheme">
+                <option value="bearer" selected>Authorization: Bearer &lt;value&gt;</option>
+                <option value="header">a header of your own, such as X-Api-Key</option>
+                <option value="raw">Authorization: &lt;value&gt;, written out in full</option>
+              </select>
+            </div>
+            <div class="field" id="au-headerrow" hidden>
+              <label for="au-header">header name</label>
+              <input id="au-header" type="text" spellcheck="false" value="X-Api-Key">
+            </div>
+            <div class="field">
+              <label for="au-token">value
                 <span style="color:var(--muted)">held in this tab only, never stored</span></label>
               <div class="row">
-                <input id="au-token" type="password" spellcheck="false" class="grow" placeholder="none yet, or paste one you already hold">
-                <button class="small" id="au-reveal" title="show/hide">show</button>
+                <input id="au-token" type="password" spellcheck="false" class="grow"
+                       placeholder="paste an API key or token, or run the flow below">
+                <button class="small" id="au-reveal" title="show or hide the value">show</button>
               </div>
             </div>
-            <label class="verify" style="margin-top:10px"><input type="checkbox" id="au-use"> send this token on every request</label>
+            <label class="verify" style="margin-top:10px"><input type="checkbox" id="au-use"> send this credential on every request</label>
+            <p class="hint" id="au-preview"></p>
+
+            <p class="group-title" style="margin-top:18px">Or run the OAuth flow</p>
+            <button id="au-authorize" class="descend" style="width:100%">Start PKCE flow</button>
+            <p class="hint">Only for servers that use OAuth, and only after step 1
+              found an authorization server. It opens that server in a window, you
+              approve there, and Divebell never sees your password. The resulting
+              token lands in the value box above. If your server takes a static API
+              key or token instead, paste it above and skip this.</p>
           </div>
 
           <div>
             <p class="group-title">4. Checks</p>
             <div class="field">
-              <label for="au-foreign">a token for a <em>different</em> audience
+              <label for="au-foreign">a credential for a <em>different</em> server
                 <span style="color:var(--muted)">optional</span></label>
-              <input id="au-foreign" type="password" spellcheck="false" placeholder="from another resource in your lab">
+              <input id="au-foreign" type="password" spellcheck="false" placeholder="from another server in your lab">
             </div>
-            <label class="verify" style="margin-top:10px" title="Sends a real token in a URL. It will land in the target's access logs.">
-              <input type="checkbox" id="au-query"> also try the token in the query string
+            <label class="verify" style="margin-top:10px" title="Sends a real credential in a URL. It will land in the target's access logs.">
+              <input type="checkbox" id="au-query"> also try it in the query string
             </label>
             <button id="au-check" class="descend" style="width:100%;margin-top:10px">Run checks</button>
             <p class="hint">Point these only at servers you are authorized to test.</p>

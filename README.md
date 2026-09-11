@@ -225,28 +225,49 @@ with no scope.
 **2. Client** takes a pasted `client_id`, an `https://` Client ID Metadata
 Document URL, or registers dynamically.
 
-**3. Authorize** runs the authorization code flow with PKCE `S256`, the RFC 8707
-`resource` parameter, and RFC 9207 `iss` validation applied as the specification
-tabulates it. A present `iss` is compared byte for byte with no normalisation.
-An absent one is only fatal when the server advertised support for it. A failed
-check discards the code instead of redeeming it.
+**3. Credential** is where you say what to send and how. Not every MCP server
+speaks OAuth, so there are three shapes:
 
-**4. Checks** exercises what a server is required to get right:
+| setting | sends |
+|---|---|
+| `Authorization: Bearer <value>` | `Authorization: Bearer abc123` |
+| a header of your own | `X-Api-Key: abc123`, or any header name you type |
+| `Authorization`, written out in full | `Authorization: Token abc123`, `ApiKey abc123`, anything |
+
+Paste a static API key or token here and the rest of the view still works. The
+line under the box shows the exact header that will go on the wire, with the
+value masked, because guessing wrong about how a credential is carried is the
+most common reason a request comes back 401. Anything you typed by hand into the
+Headers box takes precedence.
+
+Tick **send this credential on every request** and it rides along on everything:
+the handshake, the builder, the Repeater, the Stream view and the Scan.
+
+If your server does use OAuth, **Start PKCE flow** runs the authorization code
+flow with PKCE `S256`, the RFC 8707 `resource` parameter, and RFC 9207 `iss`
+validation applied as the specification tabulates it. A present `iss` is
+compared byte for byte with no normalisation. An absent one is only fatal when
+the server advertised support for it. A failed check discards the code instead
+of redeeming it. The resulting token lands in the same box and the scheme is set
+to Bearer.
+
+**4. Checks** exercises what a server is required to get right, using whichever
+scheme you picked:
 
 | check | expected |
 |---|---|
 | no credential at all | refused |
-| the token you supplied | accepted |
-| a token with its signature mangled | refused |
-| a bare garbage token | refused |
-| a token minted for a different audience | refused |
-| token in the query string | refused |
+| the credential you supplied | accepted |
+| the same credential with a character appended | refused |
+| a credential that was never issued | refused |
+| a credential issued for a different server | refused |
+| the credential in the query string | refused |
 
-The audience check is the important one. A server MUST validate that a token was
-issued for it, and accepting somebody else's is the confused-deputy failure that
-the resource indicator requirement exists to prevent. The query-string check is
-opt-in and asks first, because it writes a real credential into the target's
-access logs.
+The cross-server check is the important one. A server MUST validate that a
+credential was issued for it, and accepting somebody else's is the
+confused-deputy failure that the resource indicator requirement exists to
+prevent. The query-string check is opt-in and asks first, because it writes a
+real credential into the target's access logs.
 
 ### Scan
 
@@ -280,7 +301,7 @@ that silently did not run reads the same as a check that passed.
 | `version` | does the server reject a revision it cannot speak, or silently answer something else? Does it require `MCP-Protocol-Version` at all? |
 | `headers` | modern era only. Can `Mcp-Method` disagree with the body? If a gateway routes on the header while the server executes the body, the two can be pointed at different methods |
 | `session` | handshake era only. Is a fabricated session id accepted, and does the real one look guessable? Only runs when the server actually issues one |
-| `unauth` | with the credential removed, what still answers? |
+| `unauth` | with the credential removed, what still answers? Takes off the header you configured as well as the usual suspects |
 
 Findings cite the requirement they rest on. **Copy as markdown** produces a
 report you can paste into a ticket.
@@ -328,11 +349,11 @@ which is why the Scan view inventories it.
 
 ## Credential handling
 
-An access token obtained through the Auth view lives in one browser tab, in
-memory. It is not written to `localStorage` and never reaches the proxy's
-storage. It is stripped from anything that leaves the page: history exports and
-copy-as-curl replace `Authorization`, `Cookie` and `X-Api-Key` with
-`[redacted by Divebell]`. Reloading the page loses the token, which is a
+A credential held in the Auth view lives in one browser tab, in memory. It is
+not written to `localStorage` and never reaches the proxy's storage. It is
+stripped from anything that leaves the page: history exports and copy-as-curl
+replace `Authorization`, `Cookie`, `X-Api-Key` and whatever header name you
+chose with `[redacted by Divebell]`. Reloading the page loses it, which is a
 reasonable trade for a credential you did not have to store.
 
 The PKCE code verifier is minted per flow, stays in the tab, and the proxy keeps

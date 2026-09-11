@@ -331,11 +331,30 @@ function ctx(){
  * to be authenticated, including the handshake. That is why this is separate
  * from the session id the handshake itself produces.
  */
+/*
+ * How the held credential is written onto a request. Not every server speaks
+ * OAuth: plenty take a static API key in a header of their own choosing, or a
+ * token in an Authorization scheme other than Bearer.
+ */
+function credential(){
+  const value = $("#au-token") ? $("#au-token").value.trim() : "";
+  if(!value) return null;
+  const scheme = $("#au-scheme") ? $("#au-scheme").value : "bearer";
+  const name = (($("#au-header") && $("#au-header").value) || "X-Api-Key").trim();
+  if(scheme === "header") return {scheme, header: name || "X-Api-Key", value};
+  if(scheme === "raw")    return {scheme, header: "Authorization", value};
+  return {scheme: "bearer", header: "Authorization", value: "Bearer " + value};
+}
+
 function withAuth(h){
-  const token = $("#au-use") && $("#au-use").checked ? $("#au-token").value.trim() : "";
-  if(token && !/^authorization\s*:/im.test(h))
-    h = (h.trim() ? h.trim() + "\n" : "") + "Authorization: Bearer " + token;
-  return h;
+  if(!($("#au-use") && $("#au-use").checked)) return h;
+  const cred = credential();
+  if(!cred) return h;
+  // Anything the operator typed by hand into the Headers box wins.
+  const already = new RegExp("^" + cred.header.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") +
+                             "\\s*:", "im");
+  if(already.test(h)) return h;
+  return (h.trim() ? h.trim() + "\n" : "") + `${cred.header}: ${cred.value}`;
 }
 function headersWithSession(){
   let h = withAuth($("#headers").value);
@@ -1922,6 +1941,8 @@ window.addEventListener("message", async ev => {
   auth.token = body.access_token;
   auth.refresh = body.refresh_token || null;
   $("#au-token").value = auth.token;
+  $("#au-scheme").value = "bearer";      // OAuth always yields a bearer token
+  schemeChanged();
   $("#au-use").checked = true;
   authState(`token held · scope ${body.scope || "(unstated)"}` +
             (body.expires_in ? ` · expires in ${body.expires_in}s` : ""));
@@ -1933,8 +1954,8 @@ async function runAuthChecks(){
   const token = $("#au-token").value.trim();
   const foreign = $("#au-foreign").value.trim();
   if($("#au-query").checked && token &&
-     !confirm("This sends a real token in a URL. It will be written to the target's " +
-              "access logs and any proxy in between. Continue?")) return;
+     !confirm("This sends a real credential in a URL. It will be written to the " +
+              "target's access logs and any proxy in between. Continue?")) return;
 
   const b = $("#au-check");
   b.disabled = true;
@@ -1943,6 +1964,8 @@ async function runAuthChecks(){
   try{
     const out = await post("/api/auth/checks", {
       ...authTarget(), token, foreign_token: foreign,
+      scheme: $("#au-scheme").value,
+      header_name: $("#au-header").value.trim() || "X-Api-Key",
       allow_query_token: $("#au-query").checked,
     });
     for(const r of out.results) record(r.exchange, `${r.check} (check)`);
@@ -1965,13 +1988,40 @@ function renderChecks(results){
     </div>`).join("");
 }
 
+/* Show the header that will be sent, with the value masked. Guessing wrong
+ * about how a credential is carried is the most likely reason a request 401s,
+ * so the answer should be visible rather than inferred. */
+function schemeChanged(){
+  const scheme = $("#au-scheme").value;
+  $("#au-headerrow").hidden = scheme !== "header";
+  const cred = credential();
+  const hint = $("#au-preview");
+  if(!cred){
+    hint.textContent = scheme === "raw"
+      ? "Write the whole value, for example \"Token abc123\" or \"ApiKey abc123\"."
+      : "";
+    return;
+  }
+  const shown = cred.value.length > 14
+    ? cred.value.slice(0, 10) + "\u2026" + cred.value.slice(-4)
+    : cred.value;
+  hint.textContent = `Sends  ${cred.header}: ${shown}`;
+}
+
 /* Redact credentials from anything that leaves the page. */
 const SECRET_HEADERS = new Set(["authorization", "cookie", "set-cookie",
-                                "proxy-authorization", "x-api-key"]);
+                                "proxy-authorization", "x-api-key", "api-key",
+                                "x-auth-token"]);
 function redactHeaders(headers){
+  // Whatever header the operator chose to carry the credential is a secret too,
+  // even if its name is one Divebell has never seen before.
+  const chosen = $("#au-header") ? $("#au-header").value.trim().toLowerCase() : "";
   const out = {};
-  for(const [k, v] of Object.entries(headers || {}))
-    out[k] = SECRET_HEADERS.has(k.toLowerCase()) ? "[redacted by Divebell]" : v;
+  for(const [k, v] of Object.entries(headers || {})){
+    const key = k.toLowerCase();
+    out[k] = (SECRET_HEADERS.has(key) || (chosen && key === chosen))
+      ? "[redacted by Divebell]" : v;
+  }
   return out;
 }
 
@@ -1995,6 +2045,8 @@ async function runScan(){
       url: c.url, headers: withAuth($("#headers").value), verify: c.verify,
       era: c.era, protocol: c.protocol, claim_capabilities: c.claim_capabilities,
       active: !passive, checks: selected,
+      // so the unauth probe knows which header to take off
+      credential_headers: credential() ? [credential().header] : [],
     });
     if(out.error){ $("#sc-state").textContent = out.error; return; }
 
@@ -2236,6 +2288,9 @@ $("#au-discover").onclick = discoverAuth;
 $("#au-register").onclick = registerClient;
 $("#au-authorize").onclick = startPkce;
 $("#au-check").onclick = runAuthChecks;
+$("#au-scheme").onchange = schemeChanged;
+$("#au-header").oninput = schemeChanged;
+$("#au-token").oninput = schemeChanged;
 $("#au-reveal").onclick = () => {
   const f = $("#au-token");
   f.type = f.type === "password" ? "text" : "password";
@@ -2243,6 +2298,7 @@ $("#au-reveal").onclick = () => {
 };
 $("#au-copy").onclick = () => navigator.clipboard.writeText($("#au-out").innerText);
 $("#au-redirect").value = location.origin + "/callback";
+schemeChanged();
 
 $("#st-open").onclick = openStream;
 $("#st-stop").onclick = () => { if(live.abort) live.abort.abort(); };
