@@ -15,3 +15,6 @@ venv/
 compose.override.yaml
 .env
 *.local
+
+# Local agent and editor tooling
+.claude/
