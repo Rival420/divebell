@@ -104,6 +104,14 @@ function curlFor(ex){
 }
 
 const wireMode = {req: "pretty", res: "pretty"};
+const wireFind = {req: "", res: ""};      // the search follows you across exchanges
+let wireMax = "";                          // "", "req" or "res"
+
+/* Display preferences. Layout only: nothing here is a credential. */
+const prefs = Object.assign({wrap: true, unwrap: true},
+  JSON.parse(localStorage.getItem("divebell.prefs") || "{}"));
+function savePrefs(){ localStorage.setItem("divebell.prefs", JSON.stringify(prefs)); }
+function applyPrefs(){ document.body.classList.toggle("nowrap", !prefs.wrap); }
 
 /*
  * Render one exchange as a Request | Response split. Used by history, by the
@@ -117,17 +125,18 @@ function exchangePanel(host, ex, opts){
     host.appendChild(el("div", "empty", opts.placeholder || "nothing selected"));
     return;
   }
-  const split = el("div", "split");
+  const split = el("div", "split exsplit" + (wireMax ? " max-" + wireMax : ""));
   split.style.flex = "1";
-  split.appendChild(halfPane("req", ex, opts));
-  const right = halfPane("res", ex, opts);
-  right.style.borderLeft = "1px solid var(--line)";
+  const left = halfPane("req", ex, opts, split);
+  const right = halfPane("res", ex, opts, split);
+  split.appendChild(left);
+  split.appendChild(gutter(left, "exchange"));
   split.appendChild(right);
   host.appendChild(split);
 }
 
-function halfPane(which, ex, opts){
-  const pane = el("div", "pane");
+function halfPane(which, ex, opts, split){
+  const pane = el("div", "pane half-" + which);
   pane.style.flex = "1";
 
   const head = el("div", "pane-head");
@@ -152,6 +161,14 @@ function halfPane(which, ex, opts){
   }
 
   head.appendChild(el("span", "spacer"));
+  const body = el("div", "pane-body");
+  const render = () => {
+    body.innerHTML = paneContent(which, ex);
+    collapseLong(body);
+  };
+  const find = findBox(() => body, render, wireFind, which);
+  head.appendChild(find);
+
   const seg = el("div", "seg");
   // A buffered SSE response answered with one frame but may have carried
   // several. The progress notifications are part of what the server said.
@@ -160,19 +177,75 @@ function halfPane(which, ex, opts){
     const b = el("button", wireMode[which] === m ? "on" : "", m);
     b.onclick = () => {
       wireMode[which] = m;
-      const body = pane.querySelector(".pane-body");
-      body.innerHTML = paneContent(which, ex);
+      find.run(false);
       [...seg.children].forEach(c => c.classList.toggle("on", c.textContent === m));
     };
     seg.appendChild(b);
   }
   head.appendChild(seg);
-  pane.appendChild(head);
 
-  const body = el("div", "pane-body");
-  body.innerHTML = paneContent(which, ex);
+  const tools = el("div", "seg");
+  const wrapB = el("button", prefs.wrap ? "on" : "", "wrap");
+  wrapB.title = "Wrap long lines";
+  wrapB.onclick = () => {
+    prefs.wrap = !prefs.wrap; savePrefs(); applyPrefs();
+    $$(".seg .wrapbtn").forEach(x => x.classList.toggle("on", prefs.wrap));
+  };
+  wrapB.classList.add("wrapbtn");
+  tools.appendChild(wrapB);
+  if(which === "res"){
+    const un = el("button", prefs.unwrap ? "on" : "", "{…}");
+    un.title = "Show JSON that a tool returned inside a text field as JSON. Raw always shows the bytes.";
+    un.onclick = () => {
+      prefs.unwrap = !prefs.unwrap; savePrefs();
+      un.classList.toggle("on", prefs.unwrap);
+      find.run(false);
+    };
+    tools.appendChild(un);
+  }
+  const mx = el("button", wireMax === which ? "on" : "", wireMax === which ? "⤡" : "⤢");
+  mx.title = "Give this half the whole panel (double-click the header does the same)";
+  const toggleMax = () => {
+    wireMax = wireMax === which ? "" : which;
+    split.classList.remove("max-req", "max-res");
+    if(wireMax) split.classList.add("max-" + wireMax);
+    $$(".exsplit .maxbtn").forEach(x => {
+      const mine = x.dataset.which === wireMax;
+      x.classList.toggle("on", mine);
+      x.textContent = mine ? "⤡" : "⤢";
+    });
+  };
+  mx.classList.add("maxbtn");
+  mx.dataset.which = which;
+  mx.onclick = toggleMax;
+  head.ondblclick = e => { if(e.target === head || e.target.classList.contains("t")) toggleMax(); };
+  tools.appendChild(mx);
+  head.appendChild(tools);
+
+  pane.appendChild(head);
   pane.appendChild(body);
+  find.run(true);
   return pane;
+}
+
+/* Tools often return JSON as a string inside content[].text. Show it as JSON. */
+function unwrapJson(v, depth){
+  depth = depth || 0;
+  if(depth > 6) return v;
+  if(typeof v === "string"){
+    const t = v.trim();
+    if(t.length > 1 && (t[0] === "{" || t[0] === "[")){
+      try{ return unwrapJson(JSON.parse(t), depth + 1); }catch(e){ return v; }
+    }
+    return v;
+  }
+  if(Array.isArray(v)) return v.map(x => unwrapJson(x, depth + 1));
+  if(v && typeof v === "object"){
+    const out = {};
+    for(const [k, x] of Object.entries(v)) out[k] = unwrapJson(x, depth + 1);
+    return out;
+  }
+  return v;
 }
 
 function paneContent(which, ex){
@@ -181,7 +254,7 @@ function paneContent(which, ex){
   if(wireMode[which] === "raw"){
     const text = which === "req" ? rawRequestText(w.request)
                                  : rawResponseText(w.response, ex.error);
-    return `<pre style="white-space:pre-wrap">${esc(text)}</pre>`;
+    return `<pre class="rawtext">${esc(text)}</pre>`;
   }
   if(which === "req"){
     const payload = ex.request !== undefined && ex.request !== null
@@ -195,11 +268,166 @@ function paneContent(which, ex){
     }
     return `<pre>${highlight(payload)}</pre>`;
   }
-  if(ex.error) return `<pre style="white-space:pre-wrap"><span class="tok-null">${esc(ex.error)}</span></pre>`;
-  const payload = ex.response !== undefined && ex.response !== null
+  if(ex.error) return `<pre class="rawtext"><span class="tok-null">${esc(ex.error)}</span></pre>`;
+  let payload = ex.response !== undefined && ex.response !== null
     ? ex.response
     : {"_empty": "no body (202/204)"};
+  if(prefs.unwrap && typeof payload === "object") payload = unwrapJson(payload);
   return `<pre>${highlight(payload)}</pre>`;
+}
+
+/* ---- long strings fold to a few lines; click to open ---- */
+const LONG = 600;
+function collapseLong(root){
+  for(const s of root.querySelectorAll(".tok-str")){
+    if(s.textContent.length < LONG) continue;
+    s.classList.add("long");
+    s.dataset.len = s.textContent.length.toLocaleString() + " chars";
+    s.title = "click to open or fold";
+  }
+}
+document.addEventListener("click", e => {
+  const s = e.target.closest(".tok-str.long");
+  if(s && !window.getSelection().toString()) s.classList.toggle("open");
+});
+
+/* ---- find in a pane ---- */
+function markHits(root, q){
+  if(!q) return [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  const hits = [], ql = q.toLowerCase();
+  for(const n of nodes){
+    const t = n.nodeValue, tl = t.toLowerCase();
+    let i = tl.indexOf(ql);
+    if(i < 0) continue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    while(i >= 0){
+      frag.append(t.slice(last, i));
+      const m = el("mark", "hit", t.slice(i, i + q.length));
+      frag.append(m);
+      hits.push(m);
+      last = i + q.length;
+      i = tl.indexOf(ql, last);
+    }
+    frag.append(t.slice(last));
+    n.replaceWith(frag);
+  }
+  return hits;
+}
+
+/* A find box bound to a container. `render` redraws the container clean;
+ * `state[key]` keeps the query so it survives a re-render. */
+function findBox(getRoot, render, state, key){
+  const box = el("span", "findbox");
+  const inp = document.createElement("input");
+  inp.type = "search";
+  inp.placeholder = "find";
+  inp.spellcheck = false;
+  inp.value = state[key] || "";
+  const cnt = el("span", "cnt");
+  let hits = [], cur = -1;
+  const step = d => {
+    if(!hits.length) return;
+    if(hits[cur]) hits[cur].classList.remove("cur");
+    cur = (cur + d + hits.length) % hits.length;
+    const h = hits[cur];
+    h.classList.add("cur");
+    const fold = h.closest(".tok-str.long");
+    if(fold) fold.classList.add("open");
+    for(let d = h.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
+    h.scrollIntoView({block: "center", inline: "nearest"});
+    cnt.textContent = `${cur + 1}/${hits.length}`;
+  };
+  const run = jump => {
+    render();
+    hits = markHits(getRoot(), inp.value);
+    cur = -1;
+    cnt.textContent = inp.value ? String(hits.length) : "";
+    cnt.classList.toggle("none", !!inp.value && !hits.length);
+    if(jump && hits.length) step(1);
+  };
+  inp.oninput = () => { state[key] = inp.value; run(true); };
+  inp.onkeydown = e => {
+    if(e.key === "Enter"){ e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+    else if(e.key === "Escape"){ inp.value = ""; state[key] = ""; run(false); inp.blur(); }
+  };
+  box.append(inp, cnt);
+  box.run = run;
+  return box;
+}
+
+/* ---- draggable dividers ---- */
+/*
+ * A gutter sits after `first` and sets its size. Direction follows the
+ * parent's flex-direction at drag time, so the same gutter works when a narrow
+ * window stacks the panes. Sizes are kept per divider in localStorage.
+ */
+function gutter(first, key){
+  const g = el("div", "gutter");
+  g.title = "drag to resize, double-click to reset";
+  const store = "divebell.size." + key;
+  const apply = v => {
+    first.style.flex = `0 0 ${v}`;
+    first.style.width = first.style.height = "";
+  };
+  const saved = localStorage.getItem(store);
+  if(saved) apply(saved);
+  g.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    const parent = first.parentElement;
+    const vertical = getComputedStyle(parent).flexDirection.startsWith("column");
+    const box = parent.getBoundingClientRect();
+    const total = vertical ? box.height : box.width;
+    const origin = vertical ? box.top : box.left;
+    g.setPointerCapture(e.pointerId);
+    document.body.classList.add(vertical ? "dragging-y" : "dragging-x");
+    let last = null;
+    const move = ev => {
+      const pos = (vertical ? ev.clientY : ev.clientX) - origin;
+      const px = Math.max(80, Math.min(total - 80, pos));
+      last = (px / total * 100).toFixed(2) + "%";
+      apply(last);
+    };
+    const up = () => {
+      g.removeEventListener("pointermove", move);
+      g.removeEventListener("pointerup", up);
+      document.body.classList.remove("dragging-x", "dragging-y");
+      if(last) localStorage.setItem(store, last);
+    };
+    g.addEventListener("pointermove", move);
+    g.addEventListener("pointerup", up);
+  });
+  g.addEventListener("dblclick", () => {
+    localStorage.removeItem(store);
+    first.style.flex = "";
+    first.style.width = first.style.height = "";
+    const init = first.dataset.initStyle;
+    if(init !== undefined) first.setAttribute("style", init);
+  });
+  return g;
+}
+
+function installGutters(){
+  const spots = [
+    ["#view-probe > .rail",                          "probe"],
+    ["#view-history > .split > .pane",               "history"],
+    ["#view-repeater .split > .pane",                "repeater"],
+    ["#view-intruder > .split > .pane",              "intruder"],
+    ["#view-intruder .tablewrap",                    "intruder-results"],
+    ["#view-stream > .split > .pane",                "stream"],
+    ["#view-stream .tablewrap",                      "stream-frames"],
+    ["#view-auth > .split > .pane",                  "auth"],
+    ["#view-scan > .split > .pane",                  "scan"],
+  ];
+  for(const [sel, key] of spots){
+    const first = $(sel);
+    if(!first) continue;
+    first.dataset.initStyle = first.getAttribute("style") || "";
+    first.after(gutter(first, key));
+  }
 }
 
 /* Every SSE frame the response carried, in the order it arrived. */
@@ -240,7 +468,11 @@ function record(ex, label){
 function renderHistory(){
   const tb = $("#histtable").querySelector("tbody");
   tb.innerHTML = "";
+  const f = histFilter();
+  let shown = 0;
   for(const e of [...history].reverse()){
+    if(f && !f(e)) continue;
+    shown++;
     const tr = el("tr");
     if(e.id === histSel) tr.className = "sel";
     tr.appendChild(el("td", "num", "#" + e.id));
@@ -252,8 +484,25 @@ function renderHistory(){
     tr.onclick = () => selectExchange(e.id);
     tb.appendChild(tr);
   }
-  $("#histmeta").textContent = history.length
-    ? `${history.length} exchange${history.length === 1 ? "" : "s"}` : "";
+  $("#histmeta").textContent = !history.length ? ""
+    : f ? `${shown} of ${history.length}`
+    : `${history.length} exchange${history.length === 1 ? "" : "s"}`;
+}
+
+/* A plain substring over label, status and both bodies. "!" negates. */
+function histFilter(){
+  const raw = ($("#hist-filter") && $("#hist-filter").value.trim()) || "";
+  if(!raw) return null;
+  const neg = raw.startsWith("!");
+  const q = (neg ? raw.slice(1) : raw).toLowerCase();
+  if(!q) return null;
+  return e => {
+    const w = e.wire || {};
+    const hay = [e.label, e.status, e.error,
+                 w.request && w.request.body, w.response && w.response.body]
+      .filter(x => x !== undefined && x !== null).join("\n").toLowerCase();
+    return hay.includes(q) !== neg;
+  };
 }
 
 function byId(id){ return history.find(e => e.id === id) || null; }
@@ -270,6 +519,7 @@ function selectExchange(id){
     actions: [
       ["to repeater", ex => { newSlot(ex); showView("repeater"); }],
       ["to intruder", ex => { seedIntruder(ex); showView("intruder"); }],
+      ["to builder", toBuilder],
     ],
   });
 }
@@ -493,7 +743,7 @@ async function detect(){
 
 function renderDetection(found){
   $("#empty")?.remove();
-  $("#out").innerHTML = header("Era detection") + eraLine(found) + trailBlock(found);
+  setOut(header("Era detection") + eraLine(found) + trailBlock(found));
 }
 
 function eraLine(found){
@@ -551,7 +801,7 @@ function challengeOffer(steps){
 async function probe(){
   if(needUrl()) return;
   sessionId = null;
-  resetCatalog();
+  resetCatalog(true);
   busy(true);
   try{
     const c = ctx();
@@ -585,7 +835,8 @@ function card(method, r, extraTag, exId){
   const isErr = !r.ok || r.error || (r.response && r.response.error);
   const tag = extraTag !== undefined ? extraTag
             : (r.error ? "transport error" : `HTTP ${r.status}`);
-  const payload = r.error ? {error: r.error} : (r.response ?? {"_empty": "no body (202/204)"});
+  let payload = r.error ? {error: r.error} : (r.response ?? {"_empty": "no body (202/204)"});
+  if(prefs.unwrap && !r.error) payload = unwrapJson(payload);
   const wire = exId ? `<button class="wirebtn" data-ex="${exId}">wire</button>` : "";
   return `<details class="card" open>
     <summary>
@@ -600,7 +851,7 @@ function card(method, r, extraTag, exId){
 
 function renderSingle(method, e){
   $("#empty")?.remove();
-  $("#out").innerHTML = header("Single call") + statusLine(e) + card(method, e, undefined, e.id);
+  setOut(header("Single call") + statusLine(e) + card(method, e, undefined, e.id));
 }
 
 function renderProbe(r){
@@ -645,14 +896,31 @@ function renderProbe(r){
              + (s.truncated ? ` · ${s.truncated}` : "");
     html += card(s.step, s, tag, ids[0]);
   }
-  $("#out").innerHTML = html;
+  setOut(html);
 }
 
 function renderError(msg){
   $("#empty")?.remove();
-  $("#out").innerHTML = header("Error") +
+  setOut(header("Error") +
     `<div class="status"><span class="dot err"></span>
-     <span style="color:var(--err)">${esc(String(msg))}</span></div>`;
+     <span style="color:var(--err)">${esc(String(msg))}</span></div>`);
+}
+const outFind = {q: ""};
+/* Every render of the probe output goes through here, so the find box, the
+ * long-string folds and the find query survive a new result. */
+function setOut(html){
+  const out = $("#out");
+  out.innerHTML = html;
+  collapseLong(out);
+  const row = out.querySelector(".toprow");
+  if(!row) return;
+  const box = findBox(() => out, () => clearHits(out), outFind, "q");
+  row.insertBefore(box, row.querySelector("#copyout"));
+  if(outFind.q) box.run(true);
+}
+function clearHits(root){
+  for(const m of root.querySelectorAll("mark.hit")) m.replaceWith(m.textContent);
+  root.normalize();
 }
 function header(title){
   return `<div class="toprow"><h2>${esc(title)}</h2><div class="spacer"></div>
@@ -671,10 +939,21 @@ let catalog = {tools: [], resources: [], prompts: []};
 let mode = "tools";
 let argFields = [];
 
-function resetCatalog(){
-  catalog = {tools: [], resources: [], prompts: []};
+/* `keepCustom` holds on to entries the operator added by hand. A new Descend on
+ * the same target should not throw away a tool you had to dig for. A new
+ * target should, so the URL change handler passes false. */
+function resetCatalog(keepCustom){
+  const mine = k => keepCustom ? catalog[k].filter(x => x.custom) : [];
+  catalog = {tools: mine("tools"), resources: mine("resources"), prompts: mine("prompts")};
   refreshTabs();
   fillPicker();
+}
+
+/* A listing replaces what came before, except hand-added entries the listing
+ * still does not name. Those stay: being unlisted is the point of them. */
+function mergeListed(kind, listed, key){
+  const names = new Set(listed.map(key));
+  catalog[kind] = listed.concat(catalog[kind].filter(x => x.custom && !names.has(key(x))));
 }
 
 // Fold any listing response we happen to see into the catalog.
@@ -682,13 +961,13 @@ function captureList(method, resp){
   const res = resp && resp.result;
   if(!res) return;
   if(method === "tools/list" && Array.isArray(res.tools)){
-    catalog.tools = res.tools.filter(t => t && typeof t.name === "string");
+    mergeListed("tools", res.tools.filter(t => t && typeof t.name === "string"), t => t.name);
   }else if(method === "resources/list" && Array.isArray(res.resources)){
     mergeResources(res.resources.map(r => normResource(r, false)));
   }else if(method === "resources/templates/list" && Array.isArray(res.resourceTemplates)){
     mergeResources(res.resourceTemplates.map(r => normResource(r, true)));
   }else if(method === "prompts/list" && Array.isArray(res.prompts)){
-    catalog.prompts = res.prompts.filter(p => p && typeof p.name === "string");
+    mergeListed("prompts", res.prompts.filter(p => p && typeof p.name === "string"), p => p.name);
   }else{
     return;
   }
@@ -834,7 +1113,10 @@ function xMcpHeaders(annotations, args){
   return out;
 }
 
-function setMode(m){ mode = m; refreshTabs(); fillPicker(); }
+function setMode(m){
+  if(m !== mode){ $("#custombox").hidden = true; $("#probenote").hidden = true; }
+  mode = m; refreshTabs(); fillPicker();
+}
 function refreshTabs(){
   for(const m of Object.keys(METHODS)){
     const b = $("#tab-" + m);
@@ -845,8 +1127,9 @@ function refreshTabs(){
 }
 function keyOf(item){ return mode === "resources" ? (item.uri || item.uriTemplate) : item.name; }
 function labelOf(item){
-  if(mode !== "resources") return item.name;
-  return (item.kind === "template" ? "⟨tpl⟩ " : "") + (item.uri || item.uriTemplate);
+  const mine = item.custom ? "⟨unlisted⟩ " : "";
+  if(mode !== "resources") return mine + item.name;
+  return mine + (item.kind === "template" ? "⟨tpl⟩ " : "") + (item.uri || item.uriTemplate);
 }
 function selected(){ return catalog[mode].find(x => keyOf(x) === $("#pick").value) || null; }
 
@@ -882,6 +1165,9 @@ function renderBuilder(){
   argFields = [];
   $("#argerr").hidden = true;
   const it = selected();
+  $("#custom-edit").hidden = $("#custom-drop").hidden = !(it && it.custom);
+  $("#custom-probe").hidden = mode === "resources";
+  $("#custom-probe").disabled = !it;
   for(const id of ["#pickdesc", "#pickuri", "#pickmime"]) $(id).hidden = true;
   if(!it){ $("#builderactions").hidden = true; return; }
 
@@ -1147,6 +1433,308 @@ function builderBody(){
 }
 
 /* ===================================================================== *
+ * unlisted entries: tools, resources and prompts the server did not name
+ * ===================================================================== */
+/*
+ * A listing is what a server chooses to advertise, not what it will answer.
+ * When a name turns up somewhere else (a description, an error, a stream, a
+ * client's traffic) the operator needs a form for it all the same. These
+ * entries live in the catalog beside the listed ones, flagged `custom`.
+ */
+const EMPTY_SCHEMA = '{\n  "type": "object",\n  "properties": {}\n}';
+let customEditing = null;          // key of the entry being edited, or null
+
+function openCustom(item){
+  customEditing = item ? keyOf(item) : null;
+  const box = $("#custombox");
+  box.hidden = false;
+  $("#custom-namelabel").textContent =
+    mode === "resources" ? "resource URI, or an RFC 6570 template"
+    : mode === "prompts" ? "prompt name" : "tool name";
+  $("#custom-name").placeholder =
+    mode === "resources" ? "file:///etc/hosts  or  db://{table}/{id}"
+    : mode === "prompts" ? "internal_review" : "internal_debug_dump";
+  $("#custom-schemarow").hidden = mode === "resources";
+  $("#custom-schemalabel").innerHTML = mode === "prompts"
+    ? 'arguments <span style="color:var(--muted)">one name per line, <code>*</code> after a name marks it required</span>'
+    : 'inputSchema <span style="color:var(--muted)">JSON Schema, or leave as is and probe</span>';
+  $("#custom-save").textContent = item ? "save" : "add";
+  $("#custom-name").value = item ? keyOf(item) : "";
+  if(mode === "tools")
+    $("#custom-schema").value = item && item.inputSchema
+      ? JSON.stringify(item.inputSchema, null, 2) : EMPTY_SCHEMA;
+  else if(mode === "prompts")
+    $("#custom-schema").value = item
+      ? (item.arguments || []).map(a => a.name + (a.required ? "*" : "")).join("\n") : "";
+  $("#custom-name").focus();
+}
+
+function saveCustom(){
+  const key = $("#custom-name").value.trim();
+  if(!key){ alert("Give it a name."); return; }
+  let item;
+  if(mode === "tools"){
+    let schema;
+    try{ schema = JSON.parse($("#custom-schema").value || "{}"); }
+    catch(e){ alert("inputSchema is not valid JSON: " + e.message); return; }
+    item = {name: key, inputSchema: schema, custom: true,
+            description: "Not in tools/list. Added by hand."};
+  }else if(mode === "prompts"){
+    const args = $("#custom-schema").value.split("\n").map(x => x.trim()).filter(Boolean)
+      .map(x => ({name: x.replace(/\*$/, ""), required: x.endsWith("*")}));
+    item = {name: key, arguments: args, custom: true,
+            description: "Not in prompts/list. Added by hand."};
+  }else{
+    item = Object.assign(normResource(/\{[^}]+\}/.test(key) ? {uriTemplate: key} : {uri: key},
+                                      false), {custom: true});
+    item.description = "Not in resources/list. Added by hand.";
+  }
+  upsertCustom(item, customEditing);
+  $("#custombox").hidden = true;
+  customEditing = null;
+}
+
+/* Put an entry in the catalog for the current mode and select it. */
+function upsertCustom(item, replacing){
+  const list = catalog[mode];
+  const drop = replacing !== null && replacing !== undefined ? replacing : keyOf(item);
+  const i = list.findIndex(x => keyOf(x) === drop);
+  if(i >= 0) list[i] = item; else list.push(item);
+  refreshTabs();
+  fillPicker();
+  $("#pick").value = keyOf(item);
+  renderBuilder();
+}
+
+function dropCustom(){
+  const it = selected();
+  if(!it || !it.custom) return;
+  catalog[mode] = catalog[mode].filter(x => x !== it);
+  refreshTabs();
+  fillPicker();
+}
+
+/* Put values into the form that renderBuilder just drew. */
+function fillArgs(args){
+  if(!args || typeof args !== "object") return;
+  for(const f of argFields){
+    if(f.type === "__raw__"){ f.el.value = JSON.stringify(args, null, 2); break; }
+    if(!(f.key in args)) continue;
+    const v = args[f.key];
+    if(f.type === "choice") f.el.value = JSON.stringify(v);
+    else if(f.type === "object" || f.type === "array" || (v !== null && typeof v === "object"))
+      f.el.value = JSON.stringify(v, null, 1);
+    else f.el.value = v === null ? "" : String(v);
+  }
+  updatePreview();
+}
+
+/* A schema that describes a concrete value, one level deep. Good enough to
+ * draw a form; the operator can tighten it by hand. */
+function schemaFromValue(v){
+  if(Array.isArray(v)) return {type: "array"};
+  if(v === null) return {type: "string"};
+  if(typeof v === "object"){
+    const props = {};
+    for(const [k, x] of Object.entries(v)) props[k] = schemaFromValue(x);
+    return {type: "object", properties: props};
+  }
+  if(typeof v === "number") return {type: Number.isInteger(v) ? "integer" : "number"};
+  return {type: typeof v === "boolean" ? "boolean" : "string"};
+}
+
+/* ---- reading a server's validation errors for parameter hints ---------- *
+ * Most MCP SDKs validate arguments and say what was wrong in words: pydantic
+ * (Python SDK, FastMCP), zod (TypeScript SDK), ajv, python-jsonschema. None of
+ * it is a contract, so every hint is a guess for the operator to confirm.
+ * ---------------------------------------------------------------------- */
+const PYD_TYPES = {
+  int: "integer", float: "number", bool: "boolean", string: "string", str: "string",
+  list: "array", tuple: "array", set: "array", dict: "object", model: "object",
+  decimal: "number", json: "object",
+};
+const NOT_PARAMS = new Set(["arguments", "params", "body", "input", "kwargs", "args",
+  "root", "__root__", "request", "data", "query"]);
+
+function errorTexts(resp){
+  const out = [];
+  if(!resp || typeof resp !== "object") return out;
+  const err = resp.error;
+  if(err){
+    if(err.message) out.push(String(err.message));
+    if(err.data !== undefined)
+      out.push(typeof err.data === "string" ? err.data : JSON.stringify(err.data));
+  }
+  const res = resp.result;
+  if(res && res.isError){
+    for(const c of (res.content || [])) if(c && typeof c.text === "string") out.push(c.text);
+    if(res.structuredContent) out.push(JSON.stringify(res.structuredContent));
+  }
+  return out;
+}
+
+function inferParams(resp){
+  const found = new Map();                 // name -> {type, required}
+  const add = (name, type, required) => {
+    if(!name || NOT_PARAMS.has(name) || /^\d+$/.test(name)) return;
+    const prev = found.get(name) || {};
+    found.set(name, {type: type || prev.type, required: required || prev.required});
+  };
+  const texts = errorTexts(resp);
+  let unknown = false;
+
+  for(const t of texts){
+    if(/unknown tool|tool .{0,40}not found|no such tool|tool not found|invalid tool|unknown prompt|prompt .{0,40}not found/i.test(t))
+      unknown = true;
+
+    // pydantic, text form:  "foo\n  Field required [type=missing, ..."
+    for(const m of t.matchAll(/^([A-Za-z_][\w.]*)\n\s+([^\n]*?)\s*\[type=(\w+)/gm)){
+      const name = m[1].split(".").filter(x => !NOT_PARAMS.has(x))[0];
+      const code = m[3];
+      const base = code.replace(/_(parsing|type|from_float|too_\w+)$/, "");
+      add(name, PYD_TYPES[base], code === "missing");
+    }
+    // pydantic / zod, JSON form:  "loc": ["arguments","foo"] or "path": ["foo"]
+    for(const m of t.matchAll(/\{[^{}]*"(?:loc|path)"\s*:\s*\[([^\]]*)\][^{}]*\}/g)){
+      const keys = [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1]).filter(x => !NOT_PARAMS.has(x));
+      const obj = m[0];
+      const tcode = (obj.match(/"type"\s*:\s*"(\w+)"/) || [])[1] || "";
+      const expected = (obj.match(/"expected"\s*:\s*"(\w+)"/) || [])[1];
+      const ty = expected && ["string", "number", "boolean", "array", "object", "integer"].includes(expected)
+        ? expected : PYD_TYPES[tcode.replace(/_(parsing|type)$/, "")];
+      const req = tcode === "missing" || /required/i.test(obj) || /received"\s*:\s*"undefined"/.test(obj);
+      add(keys[0], ty, req);
+    }
+    // ajv / jsonschema / plain sentences
+    for(const m of t.matchAll(/required propert(?:y|ies)\s*['"`]?([A-Za-z_][\w-]*)/gi)) add(m[1], null, true);
+    for(const m of t.matchAll(/['"`]([A-Za-z_][\w-]*)['"`]\s+is\s+(?:a\s+)?required/gi)) add(m[1], null, true);
+    for(const m of t.matchAll(/missing\s+(?:required\s+)?(?:argument|parameter|param|property|field|key|value)s?\s*(?:for\s+)?[:=]?\s*['"`]?([A-Za-z_][\w-]*)/gi))
+      add(m[1], null, true);
+    for(const m of t.matchAll(/['"`]([A-Za-z_][\w-]*)['"`]\s+(?:must|should)\s+be\s+(?:an?\s+)?(string|integer|number|boolean|array|object)/gi))
+      add(m[1], m[2].toLowerCase());
+  }
+  return {params: [...found].map(([name, v]) => ({name, ...v})), unknown, texts};
+}
+
+async function probeParams(){
+  const it = selected();
+  if(!it){ alert("Pick or add a tool first."); return; }
+  if(needUrl()) return;
+  let args = {};
+  try{ args = (buildParams(false).arguments) || {}; }catch(e){ /* send what parses */ }
+  const params = {name: it.name, arguments: args};
+  const b = $("#custom-probe");
+  b.disabled = true;
+  b.innerHTML = '<span class="spin"></span> probing…';
+  let e;
+  try{ e = await raw(METHODS[mode].method, params); }
+  finally{ b.disabled = false; b.textContent = "probe for params"; }
+  if(!e) return;
+
+  const note = $("#probenote");
+  note.hidden = false;
+  const hint = inferParams(e.response);
+  const ok = e.response && e.response.result && !e.response.result.isError;
+
+  if(hint.unknown && !hint.params.length){
+    note.className = "probenote bad";
+    note.textContent = "The server says it does not know this name. Check the spelling, " +
+      "or check whether it needs a prefix or namespace.";
+    return;
+  }
+  if(ok && !hint.params.length){
+    note.className = "probenote good";
+    note.textContent = "The call went through with these arguments. Nothing left to infer.";
+    return;
+  }
+  if(!hint.params.length){
+    note.className = "probenote";
+    note.textContent = "No parameter names in the reply. The server may not validate, or " +
+      "may hide the reason. Read the response on the right.";
+    return;
+  }
+
+  // Fold the hints into the entry's form. Prompts take a list of names, tools
+  // a JSON Schema. Values already typed are kept.
+  let target = it;
+  if(!it.custom){
+    // A listed entry is the server's own word; work on a copy instead.
+    target = JSON.parse(JSON.stringify(it));
+    target.custom = true;
+    target.description = "Copy of a listed entry, widened by probing.";
+  }
+  const added = [];
+  if(mode === "prompts"){
+    target.arguments = target.arguments || [];
+    for(const p of hint.params){
+      const a = target.arguments.find(x => x.name === p.name);
+      if(!a){ target.arguments.push({name: p.name, required: !!p.required}); added.push(p.name); }
+      else if(p.required) a.required = true;
+    }
+  }else{
+    const s = target.inputSchema = target.inputSchema || {type: "object", properties: {}};
+    s.properties = s.properties || {};
+    s.required = Array.isArray(s.required) ? s.required : [];
+    for(const p of hint.params){
+      const cur = s.properties[p.name];
+      if(!cur){ s.properties[p.name] = {type: p.type || "string"}; added.push(p.name); }
+      else if(p.type && cur.type !== p.type){ cur.type = p.type; added.push(p.name + " → " + p.type); }
+      if(p.required && !s.required.includes(p.name)) s.required.push(p.name);
+    }
+  }
+  upsertCustom(target, it.custom ? keyOf(it) : null);
+  fillArgs(args);
+  note.className = "probenote good";
+  note.textContent = (added.length ? "Learned: " + added.join(", ") + ". " : "No new names. ") +
+    "Fill them in and probe again until the call goes through.";
+}
+
+/* Turn a recorded JSON-RPC request back into a filled-in builder form. */
+function toBuilder(ex){
+  let body = ex && ex.request;
+  if(!body || typeof body !== "object"){
+    try{ body = JSON.parse((ex && ex.wire && ex.wire.request && ex.wire.request.body) || ""); }
+    catch(e){ alert("This request has no JSON-RPC body to load."); return; }
+  }
+  if(Array.isArray(body)) body = body.find(x => x && x.method) || body[0];
+  loadRpcIntoBuilder(body);
+}
+
+function loadRpcIntoBuilder(body){
+  const p = (body && body.params) || {};
+  const which = {"tools/call": "tools", "resources/read": "resources", "prompts/get": "prompts"}
+    [body && body.method];
+  if(!which){
+    // Anything else goes to the raw editor, where every method is welcome.
+    $("#method").value = (body && body.method) || "";
+    $("#params").value = body && body.params !== undefined ? JSON.stringify(body.params, null, 2) : "";
+    showView("probe");
+    $("#params").focus();
+    return;
+  }
+  setMode(which);
+  const key = which === "resources" ? p.uri : p.name;
+  if(!key){ alert("The request names no " + (which === "resources" ? "uri" : "name") + "."); return; }
+  let it = catalog[which].find(x => keyOf(x) === key);
+  if(!it){
+    it = which === "tools"
+      ? {name: key, inputSchema: schemaFromValue(p.arguments || {}), custom: true,
+         description: "Not in tools/list. Loaded from a recorded request."}
+      : which === "prompts"
+      ? {name: key, custom: true, description: "Not in prompts/list. Loaded from a recorded request.",
+         arguments: Object.keys(p.arguments || {}).map(n => ({name: n, required: false}))}
+      : Object.assign(normResource({uri: key}, false),
+          {custom: true, description: "Not in resources/list. Loaded from a recorded request."});
+    upsertCustom(it);
+  }else{
+    $("#pick").value = key;
+    renderBuilder();
+  }
+  if(which !== "resources") fillArgs(p.arguments || {});
+  showView("probe");
+}
+
+/* ===================================================================== *
  * repeater
  * ===================================================================== */
 let slots = [];
@@ -1319,16 +1907,106 @@ function seedIntruder(ex){
   refreshPositions();
 }
 
+/* ---- marking by selection ---------------------------------------------- */
+function markSelection(){
+  const t = $("#int-body");
+  const v = t.value;
+  let a = t.selectionStart, b = t.selectionEnd;
+  // Selecting a string value together with its quotes is easy and rarely
+  // meant: keep the quotes outside the markers so the JSON stays valid.
+  if(b - a >= 2 && v[a] === '"' && v[b - 1] === '"'){ a++; b--; }
+  t.value = v.slice(0, a) + MARK + v.slice(a, b) + MARK + v.slice(b);
+  t.focus();
+  t.setSelectionRange(a + 1, b + 1);
+  refreshPositions();
+}
+function clearMarks(){
+  const t = $("#int-body");
+  t.value = t.value.split(MARK).join("");
+  refreshPositions();
+}
+
+/* ---- payload lists ------------------------------------------------------- */
+const uniq = xs => [...new Set(xs.map(String))];
+
+/* Every scalar a tool schema names as an allowed, default or example value. */
+function schemaValues(){
+  const out = [];
+  const walk = node => {
+    if(!node || typeof node !== "object") return;
+    if(Array.isArray(node)){ node.forEach(walk); return; }
+    for(const k of ["enum", "examples"]) if(Array.isArray(node[k])) out.push(...node[k]);
+    for(const k of ["default", "const", "example"])
+      if(node[k] !== undefined && typeof node[k] !== "object") out.push(node[k]);
+    Object.values(node).forEach(walk);
+  };
+  catalog.tools.forEach(t => walk(t.inputSchema || t.input_schema));
+  return out.filter(v => v !== null && typeof v !== "object");
+}
+
+function paramNames(){
+  const out = [];
+  for(const t of catalog.tools)
+    out.push(...Object.keys(((t.inputSchema || t.input_schema || {}).properties) || {}));
+  for(const p of catalog.prompts) out.push(...(p.arguments || []).map(a => a.name));
+  return out;
+}
+
+function numberRange(){
+  const from = Number($("#int-from").value) || 0;
+  const to = Number($("#int-to").value);
+  const step = Math.max(1, Math.abs(Number($("#int-step").value) || 1));
+  const out = [];
+  const dir = to >= from ? 1 : -1;
+  for(let n = from; dir > 0 ? n <= to : n >= to; n += step * dir){
+    out.push(n);
+    if(out.length >= 100000) break;      // a typo should not freeze the tab
+  }
+  return out;
+}
+
 const PRESETS = {
-  numbers:   () => Array.from({length: 51}, (_, i) => i),
   tools:     () => catalog.tools.map(t => t.name),
+  prompts:   () => catalog.prompts.map(p => p.name),
   uris:      () => catalog.resources.map(r => r.uri || r.uriTemplate),
+  schema:    () => uniq(schemaValues()),
+  params:    () => uniq(paramNames()),
+  range:     numberRange,
+  boundary:  () => ["0", "-0", "1", "-1", "0.5", "-0.5", "127", "128", "255", "256",
+                    "32767", "32768", "65535", "65536", "2147483647", "2147483648",
+                    "-2147483648", "-2147483649", "4294967295", "4294967296",
+                    "9007199254740991", "9007199254740992", "9223372036854775807",
+                    "9223372036854775808", "1e308", "1e309", "-1e308", "5e-324"],
+  lengths:   () => [0, 1, 16, 255, 256, 1024, 4096, 65535, 65536].map(n => "A".repeat(n)),
   traversal: () => ["../", "../../etc/passwd", "..%2f..%2f", "file:///etc/passwd",
                     "/", "\\", "%00", "....//"],
   fuzz:      () => ["", " ", "null", "true", "0", "-1", "999999999999",
                     "1e400", '"', "{}", "[]", "'", "<script>", "${7*7}",
                     "{{7*7}}", "\\u0000", "A".repeat(2048)],
 };
+
+function payloadLines(){
+  const v = $("#int-payloads").value;
+  if(!v) return [];
+  const lines = v.split("\n");
+  while(lines.length && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+function countPayloads(){
+  const n = payloadLines().length;
+  $("#int-count").textContent = n ? `(${n})` : "";
+}
+function loadList(append){
+  const key = $("#int-list").value;
+  const vals = PRESETS[key]().map(String);
+  if(!vals.length){
+    alert("That list is empty. Lists under 'from target' need Descend first.");
+    return;
+  }
+  const cur = append ? payloadLines() : [];
+  $("#int-payloads").value = cur.concat(vals).join("\n");
+  countPayloads();
+}
 
 async function startAttack(){
   const url = $("#int-url").value.trim();
@@ -1338,8 +2016,8 @@ async function startAttack(){
 
   // Drop only trailing blank lines: an empty payload is a legitimate test case,
   // a trailing newline in the textarea is not.
-  const payloads = $("#int-payloads").value.split("\n");
-  while(payloads.length && payloads[payloads.length - 1] === "") payloads.pop();
+  const pre = $("#int-pre").value, suf = $("#int-suf").value;
+  const payloads = payloadLines().map(p => pre + p + suf);
   if(!payloads.length){ alert("Add some payloads."); return; }
 
   const jsonEscape = $("#int-escape").checked;
@@ -1359,7 +2037,7 @@ async function startAttack(){
     }));
   }
 
-  attack = {running: true, abort: false, rows: [], seq: 0, sel: null};
+  attack = {running: true, abort: false, rows: [], seq: 0, sel: null, sort: attack.sort || null};
   $("#inttable").querySelector("tbody").innerHTML = "";
   $("#int-detail").innerHTML = "";
   $("#int-start").disabled = true;
@@ -1424,12 +2102,26 @@ function addResult(job, r, grep){
     rpc: rpcSummary(r),
     ms: r.elapsed_ms,
     bytes: r.wire && r.wire.response ? r.wire.response.bytes : null,
-    grep: grep ? ((r.wire && r.wire.response && r.wire.response.body || "").includes(grep)) : null,
+    grep: grep ? grepHit(grep, (r.wire && r.wire.response && r.wire.response.body) || "") : null,
     ex: r,
   };
   attack.rows.push(row);
+  if(attack.sort) renderResults();
+  else $("#inttable").querySelector("tbody").appendChild(resultRow(row));
+}
 
+/* grep takes a plain substring, or a regex written /like this/i. */
+function grepHit(grep, body){
+  const m = grep.match(/^\/(.+)\/([a-z]*)$/);
+  if(m){
+    try{ return new RegExp(m[1], m[2]).test(body); }catch(e){ /* fall through */ }
+  }
+  return body.includes(grep);
+}
+
+function resultRow(row){
   const tr = el("tr");
+  if(row.n === attack.sel) tr.className = "sel";
   tr.appendChild(el("td", "num", row.n));
   tr.appendChild(el("td", "num", row.pos));
   tr.appendChild(el("td", "trunc", row.payload));
@@ -1443,11 +2135,46 @@ function addResult(job, r, grep){
     [...$("#inttable").querySelectorAll("tbody tr")].forEach(x => x.classList.remove("sel"));
     tr.classList.add("sel");
     exchangePanel($("#int-detail"), row.ex, {
-      actions: [["to repeater", ex => { newSlot(ex); showView("repeater"); }]],
+      actions: [["to repeater", ex => { newSlot(ex); showView("repeater"); }],
+                ["to builder", toBuilder]],
     });
   };
-  $("#inttable").querySelector("tbody").appendChild(tr);
+  return tr;
 }
+
+/* Click a column header to sort, click again to flip. Outliers in status,
+ * size or time are usually what an attack is looking for. */
+const SORT_KEYS = ["n", "pos", "payload", "status", "rpc", "ms", "bytes", "grep"];
+function renderResults(){
+  const rows = [...attack.rows];
+  if(attack.sort){
+    const {key, dir} = attack.sort;
+    rows.sort((a, b) => {
+      const x = a[key], y = b[key];
+      if(x === y) return a.n - b.n;
+      if(x === null || x === undefined) return 1;
+      if(y === null || y === undefined) return -1;
+      return (typeof x === "number" && typeof y === "number" ? x - y
+              : String(x).localeCompare(String(y), undefined, {numeric: true})) * dir;
+    });
+  }
+  const tb = $("#inttable").querySelector("tbody");
+  tb.innerHTML = "";
+  for(const r of rows) tb.appendChild(resultRow(r));
+  $$("#inttable thead th").forEach((th, i) => {
+    th.dataset.sort = attack.sort && attack.sort.key === SORT_KEYS[i]
+      ? (attack.sort.dir > 0 ? "asc" : "desc") : "";
+  });
+}
+$$("#inttable thead th").forEach((th, i) => {
+  th.onclick = () => {
+    const key = SORT_KEYS[i];
+    const cur = attack.sort;
+    attack.sort = cur && cur.key === key
+      ? (cur.dir > 0 ? {key, dir: -1} : null) : {key, dir: 1};
+    renderResults();
+  };
+});
 
 function download(name, text){
   const a = document.createElement("a");
@@ -2133,7 +2860,14 @@ function scanMarkdown(){
  * ===================================================================== */
 $("#descend").onclick = probe;
 $("#fire").onclick = fire;
-$("#pick").onchange = renderBuilder;
+$("#pick").onchange = () => { $("#probenote").hidden = true; renderBuilder(); };
+$("#custom-new").onclick = () => openCustom(null);
+$("#custom-edit").onclick = () => openCustom(selected());
+$("#custom-drop").onclick = dropCustom;
+$("#custom-save").onclick = saveCustom;
+$("#custom-cancel").onclick = () => { $("#custombox").hidden = true; customEditing = null; };
+$("#custom-name").addEventListener("keydown", e => { if(e.key === "Enter") saveCustom(); });
+$("#custom-probe").onclick = probeParams;
 $("#toraw").onclick = () => {
   if(!selected()) return;
   let params;
@@ -2181,7 +2915,7 @@ $("#dialect").addEventListener("change", () => { renderEra(); renderBuilder(); }
 $("#url").addEventListener("change", () => {
   forgetEra($("#url").value.trim());
   sessionId = null;
-  resetCatalog();
+  resetCatalog(false);
 });
 $$(".tabs .tab").forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
 $$("nav.views button").forEach(b => { b.onclick = () => showView(b.dataset.view); });
@@ -2213,6 +2947,7 @@ $("#out").addEventListener("click", e => {
   }
 });
 
+$("#hist-filter").addEventListener("input", renderHistory);
 $("#hist-clear").onclick = () => {
   history = []; histSel = null; histSeq = 0;
   $("#histn").textContent = "0";
@@ -2252,6 +2987,15 @@ $("#rep-close").onclick = () => {
   slotSel = slots.length ? slots[slots.length - 1].id : null;
   renderSlots();
   loadSlot();
+};
+$("#rep-tobuilder").onclick = () => {
+  saveSlot();
+  const s = currentSlot();
+  if(!s) return;
+  let body;
+  try{ body = JSON.parse(s.body); }catch(e){ alert("Body is not valid JSON: " + e.message); return; }
+  if(Array.isArray(body)) body = body.find(x => x && x.method) || body[0];
+  loadRpcIntoBuilder(body);
 };
 $("#rep-tointruder").onclick = () => {
   saveSlot();
@@ -2317,13 +3061,29 @@ $("#int-automark").onclick = () => {
   const marked = autoMark($("#int-body").value);
   if(marked !== null){ $("#int-body").value = marked; refreshPositions(); }
 };
-$$("[data-preset]").forEach(b => {
-  b.onclick = () => {
-    const vals = PRESETS[b.dataset.preset]();
-    if(!vals.length){ alert("Nothing to use. Enumerate the server first."); return; }
-    $("#int-payloads").value = vals.join("\n");
-  };
+$("#int-mark").onclick = markSelection;
+$("#int-clear").onclick = clearMarks;
+$("#int-body").addEventListener("keydown", e => {
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m"){ e.preventDefault(); markSelection(); }
 });
+$("#int-list").onchange = () => { $("#int-rangerow").hidden = $("#int-list").value !== "range"; };
+$("#int-load").onclick = () => loadList(false);
+$("#int-append").onclick = () => loadList(true);
+$("#int-payloads").addEventListener("input", countPayloads);
+$("#int-dedupe").onclick = () => {
+  $("#int-payloads").value = [...new Set(payloadLines())].join("\n");
+  countPayloads();
+};
+$("#int-wipe").onclick = () => { $("#int-payloads").value = ""; countPayloads(); };
+$("#int-file").onchange = async e => {
+  const f = e.target.files[0];
+  if(!f) return;
+  const text = (await f.text()).replace(/\r\n/g, "\n");
+  const cur = payloadLines();
+  $("#int-payloads").value = (cur.length ? cur.join("\n") + "\n" : "") + text.replace(/\n+$/, "");
+  e.target.value = "";
+  countPayloads();
+};
 $("#int-export").onclick = () => download("divebell-attack.json",
   JSON.stringify(attack.rows.map(r => ({
     n: r.n, pos: r.pos, payload: r.payload, status: r.status,
@@ -2331,6 +3091,33 @@ $("#int-export").onclick = () => download("divebell-attack.json",
     request: r.ex.wire && r.ex.wire.request,
     response: r.ex.wire && r.ex.wire.response,
   })), null, 2));
+
+/* The target, not the credentials: URL, dialect and TLS checking survive a
+ * reload. Headers can hold tokens, so they never touch storage. */
+function restoreTarget(){
+  const t = JSON.parse(localStorage.getItem("divebell.target") || "{}");
+  if(t.url && !$("#url").value) $("#url").value = t.url;
+  if(t.dialect && [...$("#dialect").options].some(o => o.value === t.dialect))
+    $("#dialect").value = t.dialect;
+  if(typeof t.verify === "boolean") $("#verify").checked = t.verify;
+}
+function saveTarget(){
+  localStorage.setItem("divebell.target", JSON.stringify({
+    url: $("#url").value.trim(), dialect: $("#dialect").value, verify: $("#verify").checked,
+  }));
+}
+for(const id of ["#url", "#dialect", "#verify"]) $(id).addEventListener("change", saveTarget);
+
+/* "/" jumps to the find box of whatever response is on screen. */
+document.addEventListener("keydown", e => {
+  if(e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if(t.closest("input, textarea, select, [contenteditable]")) return;
+  const view = $(".view.on");
+  const box = view && (view.querySelector(".half-res .findbox input")
+                    || view.querySelector(".findbox input"));
+  if(box){ e.preventDefault(); box.focus(); box.select(); }
+});
 
 /* Ctrl/Cmd+Enter: descend on the probe view, send on repeater/intruder. */
 document.addEventListener("keydown", e => {
@@ -2341,8 +3128,12 @@ document.addEventListener("keydown", e => {
   else probe();
 });
 
-resetCatalog();
+applyPrefs();
+installGutters();
+restoreTarget();
+resetCatalog(false);
 renderSlots();
 refreshPositions();
+countPayloads();
 renderEra();
 streamModeChanged();

@@ -88,6 +88,29 @@
           <select id="pick"></select>
           <button id="fire" class="descend">Call</button>
         </div>
+        <div class="row" style="margin-top:8px">
+          <button class="small" id="custom-new" title="Add a tool, resource or prompt the server did not list, for example a name you spotted in a description, an error or a stream">+ unlisted</button>
+          <button class="small" id="custom-edit" hidden>edit</button>
+          <button class="small danger" id="custom-drop" hidden>remove</button>
+          <span class="grow"></span>
+          <button class="small" id="custom-probe" title="Send the call with what the form holds now, and read the server's validation errors for parameter names and types. Repeat until the call goes through.">probe for params</button>
+        </div>
+        <div class="custombox" id="custombox" hidden>
+          <div class="field">
+            <label for="custom-name" id="custom-namelabel">tool name</label>
+            <input id="custom-name" type="text" spellcheck="false" placeholder="internal_debug_dump">
+          </div>
+          <div class="field" id="custom-schemarow">
+            <label for="custom-schema" id="custom-schemalabel">inputSchema <span style="color:var(--muted)">JSON Schema, or leave as is and probe</span></label>
+            <textarea id="custom-schema" rows="5" spellcheck="false"></textarea>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <span class="grow"></span>
+            <button class="small" id="custom-cancel">cancel</button>
+            <button class="small descend" id="custom-save">add</button>
+          </div>
+        </div>
+        <p class="probenote" id="probenote" hidden></p>
         <p class="tooldesc" id="pickdesc" hidden></p>
         <p class="uri" id="pickuri" hidden></p>
         <p class="mime" id="pickmime" hidden></p>
@@ -144,6 +167,8 @@
           <span class="t">History</span>
           <span id="histmeta"></span>
           <span class="spacer"></span>
+          <input id="hist-filter" class="histfilter" type="search" spellcheck="false"
+                 placeholder="filter: method, status, text" title="Matches the method, the status, and the request and response bodies. Prefix with ! to exclude.">
           <button class="small" id="hist-curl" title="Copy the selected request as a curl command">copy as curl</button>
           <button class="small" id="hist-export">export</button>
           <button class="small danger" id="hist-clear">clear</button>
@@ -195,6 +220,7 @@
             <div class="row">
               <button class="small" id="rep-pretty">pretty-print JSON</button>
               <button class="small" id="rep-tointruder">to intruder</button>
+              <button class="small" id="rep-tobuilder" title="Load this JSON-RPC body into the Probe builder as a form">to builder</button>
               <span class="grow"></span>
               <button class="small danger" id="rep-close">close tab</button>
             </div>
@@ -224,7 +250,7 @@
           </label>
           <label>conc <input id="int-conc" type="number" value="4" min="1" max="16"></label>
           <label>delay <input id="int-delay" type="number" value="0" min="0" max="5000">ms</label>
-          <label>grep <input id="int-grep" type="text" placeholder="match in response"></label>
+          <label>grep <input id="int-grep" type="text" placeholder="text or /regex/i"></label>
           <label title="Escape payloads so they stay valid inside a JSON string. Turn off to send breaking characters."><input id="int-escape" type="checkbox" checked> json-escape</label>
         </div>
         <div class="editor">
@@ -240,19 +266,48 @@
             <label for="int-body">body. Wrap each insertion point in <code>§…§</code></label>
             <textarea id="int-body" class="body" rows="12" spellcheck="false"></textarea>
           </div>
+          <div class="row" style="flex-wrap:wrap">
+            <button class="small" id="int-mark" title="Wrap the highlighted text in § markers (Ctrl/Cmd+M). With nothing highlighted, drops an empty §§ at the cursor.">add § to selection</button>
+            <button class="small" id="int-clear" title="Remove every § marker and keep the values">clear §</button>
+            <button class="small" id="int-automark" title="Mark every scalar under params">auto-mark params</button>
+            <span class="grow"></span>
+          </div>
           <p class="positions" id="int-positions" style="padding:0"></p>
           <div class="field">
-            <label for="int-payloads">payloads, one per line</label>
+            <label for="int-payloads">payloads, one per line <span id="int-count" style="color:var(--muted)"></span></label>
             <textarea id="int-payloads" rows="8" spellcheck="false"></textarea>
           </div>
           <div class="row" style="flex-wrap:wrap">
-            <button class="small" data-preset="numbers">0-50</button>
-            <button class="small" data-preset="tools">tool names</button>
-            <button class="small" data-preset="uris">resource uris</button>
-            <button class="small" data-preset="traversal">traversal</button>
-            <button class="small" data-preset="fuzz">fuzz</button>
+            <select id="int-list" class="grow" title="Payload lists. The ones under from target are built from what this server published.">
+              <optgroup label="from target">
+                <option value="tools">tool names</option>
+                <option value="prompts">prompt names</option>
+                <option value="uris">resource URIs</option>
+                <option value="schema">schema values: enums, defaults, examples</option>
+                <option value="params">parameter names</option>
+              </optgroup>
+              <optgroup label="generic">
+                <option value="range">number range…</option>
+                <option value="boundary">numeric boundaries</option>
+                <option value="lengths">string lengths 0 to 64k</option>
+                <option value="traversal">traversal</option>
+                <option value="fuzz">fuzz</option>
+              </optgroup>
+            </select>
+            <button class="small" id="int-load">load</button>
+            <button class="small" id="int-append" title="Add to what is already there">append</button>
+          </div>
+          <div class="row" id="int-rangerow" hidden>
+            <label class="verify">from <input id="int-from" type="number" value="0" style="width:80px"></label>
+            <label class="verify">to <input id="int-to" type="number" value="100" style="width:80px"></label>
+            <label class="verify">step <input id="int-step" type="number" value="1" min="1" style="width:64px"></label>
+          </div>
+          <div class="row" style="flex-wrap:wrap">
+            <label class="small filebtn" title="Load a wordlist from disk. It stays in this tab.">from file…<input id="int-file" type="file" accept=".txt,.lst,.list,text/plain" hidden></label>
+            <button class="small" id="int-dedupe">dedupe</button>
+            <button class="small" id="int-wipe">clear</button>
             <span class="grow"></span>
-            <button class="small" id="int-automark">auto-mark §values§</button>
+            <label class="verify" title="Prefix and suffix around every payload, e.g. a path before a traversal string">wrap <input id="int-pre" type="text" placeholder="prefix" style="width:80px"><input id="int-suf" type="text" placeholder="suffix" style="width:80px"></label>
           </div>
         </div>
       </div>
