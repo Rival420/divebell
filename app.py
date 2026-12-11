@@ -2226,4 +2226,9 @@ def api_probe():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    # Loopback by default: Divebell forwards requests to whatever URL it is
+    # handed, so exposing it on the LAN hands that ability to the LAN. The
+    # container sets its own bind through gunicorn.
+    app.run(host=os.environ.get("HOST", "127.0.0.1"),
+            port=int(os.environ.get("PORT", "5001")),
+            debug=os.environ.get("DIVEBELL_DEBUG") == "1")
